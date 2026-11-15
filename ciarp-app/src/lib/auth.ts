@@ -6,6 +6,7 @@ type AuthUser = {
   email: string;
   role: Rol;
   active: boolean;
+  dependencia?: string;
 };
 
 type AuthResponse = {
@@ -17,7 +18,7 @@ function toUsuario(user: AuthUser): UsuarioSistema {
     usuario: user.email,
     nombre: user.name,
     correo: user.email,
-    dependencia: "División de Gestión del Talento Humano",
+    dependencia: user.dependencia ?? "División de Gestión del Talento Humano",
     iniciales: user.name
       .split(/\s+/)
       .filter(Boolean)
@@ -46,16 +47,16 @@ async function readResponse(response: Response): Promise<AuthResponse> {
   return data;
 }
 
+// Inicia sesión. El rol NO se autodeclara: el servidor lo deriva de la cuenta.
 export async function signIn(
   email: string,
   password: string,
-  role: Rol,
 ): Promise<UsuarioSistema> {
   const response = await fetch("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
-    body: JSON.stringify({ email, password, role }),
+    body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
   });
 
   const data = await readResponse(response);
@@ -83,5 +84,59 @@ export async function signOut(): Promise<void> {
 
   if (!response.ok) {
     throw new Error("No fue posible cerrar la sesión.");
+  }
+}
+
+// Solicita el restablecimiento de contraseña.
+// El servidor responde el mismo mensaje genérico exista o no la cuenta
+// (anti-enumeración), así que no distinguimos ese caso aquí.
+export async function solicitarRestablecer(email: string): Promise<void> {
+  const response = await fetch("/api/auth/request-password-reset", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: email.trim().toLowerCase() }),
+  });
+
+  if (!response.ok) {
+    throw new Error("No fue posible solicitar el restablecimiento.");
+  }
+}
+
+// Restablece la contraseña con el token de un solo uso.
+export async function restablecerContrasena(
+  token: string,
+  newPassword: string,
+): Promise<void> {
+  const response = await fetch("/api/auth/reset-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, newPassword }),
+  });
+
+  if (!response.ok) {
+    throw new Error("El enlace es inválido o venció. Solicita uno nuevo.");
+  }
+}
+
+// Cambia la contraseña del usuario autenticado (flujo de Configuración).
+export async function cambiarContrasena(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  const response = await fetch("/api/auth/change-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ currentPassword, newPassword, revokeOtherSessions: true }),
+  });
+
+  if (!response.ok) {
+    const data = (await response.json().catch(() => null)) as {
+      error?: string;
+      message?: string;
+    } | null;
+    throw new Error(
+      data?.message || data?.error || "No fue posible cambiar la contraseña.",
+    );
   }
 }

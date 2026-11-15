@@ -1,6 +1,14 @@
 import { getMongoDb } from "@/lib/mongodb";
 import { getCurrentUser } from "@/lib/server-auth";
-import { stripStoredFields, validateExpediente, type StoredExpediente } from "@/lib/expedientes";
+import type { Expediente } from "@/src/lib/store";
+import {
+  filtroVisibilidad,
+  generarIdExpediente,
+  siguienteSecuenciaServidor,
+  stripStoredFields,
+  validateExpediente,
+  type StoredExpediente,
+} from "@/lib/expedientes";
 
 const collectionName = "expedientes";
 
@@ -10,7 +18,7 @@ export async function GET(request: Request) {
     if (!user) return Response.json({ error: "No autenticado" }, { status: 401 });
     const db = await getMongoDb();
     const docs = await db.collection<StoredExpediente>(collectionName)
-      .find({ propietarioId: user.id })
+      .find(filtroVisibilidad(user))
       .sort({ actualizado: -1 })
       .toArray();
     return Response.json(docs.map(stripStoredFields));
@@ -24,30 +32,56 @@ export async function POST(request: Request) {
   try {
     const user = await getCurrentUser(request);
     if (!user) return Response.json({ error: "No autenticado" }, { status: 401 });
+    // Solo el Digitador crea expedientes. El Administrador audita y corrige los
+    // de su dependencia, pero no origina valoraciones (defensa en profundidad:
+    // la UI ya oculta la entrada).
+    if (user.role !== "Digitador") {
+      return Response.json({ error: "No autorizado para crear expedientes." }, { status: 403 });
+    }
     const body = await request.json().catch(() => null);
     if (!validateExpediente(body)) return Response.json({ error: "Datos de expediente inválidos." }, { status: 400 });
 
-    const now = new Date().toISOString();
-    const collection = (await getMongoDb()).collection<StoredExpediente>(collectionName);
+    const db = await getMongoDb();
+    const collection = db.collection<StoredExpediente>(collectionName);
     await collection.createIndex({ propietarioId: 1, id: 1 }, { unique: true });
-    const existing = await collection.findOne({ propietarioId: user.id, id: body.id });
-    if (existing) return Response.json(stripStoredFields(existing));
 
+    // El id lo asigna el servidor de forma atómica: el `id` que envíe el
+    // cliente (borrador o demo clonado) se descarta.
+    const secuencia = await siguienteSecuenciaServidor(db);
+    const id = generarIdExpediente(secuencia);
+
+    // Elimina campos que NO debe controlar el cliente: `_id` (inyección de
+    // documento), `esDemo` (un demo clonado pasa a ser real) y `version`.
+    const copia = { ...body } as Record<string, unknown>;
+    delete copia._id;
+    delete copia.esDemo;
+    delete copia.version;
+    const limpio = copia as unknown as Expediente;
+
+    const now = new Date().toISOString();
     const stored: StoredExpediente = {
-      ...body,
+      ...limpio,
+      id,
       propietarioId: user.id,
+      dependencia: user.dependencia,
       version: 1,
       actualizado: now,
     };
+
     try {
       await collection.insertOne(stored);
     } catch (error) {
+      // Colisión teóricamente imposible (el contador es atómico), pero se
+      // reintenta una vez por seguridad.
       if (error && typeof error === "object" && "code" in error && error.code === 11000) {
-        const duplicate = await collection.findOne({ propietarioId: user.id, id: body.id });
-        if (duplicate) return Response.json(stripStoredFields(duplicate));
+        const retrySec = await siguienteSecuenciaServidor(db);
+        const retryId = generarIdExpediente(retrySec);
+        await collection.insertOne({ ...stored, id: retryId });
+        return Response.json(stripStoredFields({ ...stored, id: retryId }), { status: 201 });
       }
       throw error;
     }
+
     return Response.json(stripStoredFields(stored), { status: 201 });
   } catch (error) {
     console.error("[expedientes] Create failed", { error: error instanceof Error ? error.name : "UnknownError" });

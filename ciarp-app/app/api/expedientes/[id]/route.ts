@@ -1,6 +1,12 @@
 import { getMongoDb } from "@/lib/mongodb";
 import { getCurrentUser } from "@/lib/server-auth";
-import { stripStoredFields, validateExpediente, type StoredExpediente } from "@/lib/expedientes";
+import {
+  auditoriaAdministrativa,
+  puedeAcceder,
+  stripStoredFields,
+  validateExpediente,
+  type StoredExpediente,
+} from "@/lib/expedientes";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -8,8 +14,10 @@ async function owned(request: Request, id: string) {
   const user = await getCurrentUser(request);
   if (!user) return { response: Response.json({ error: "No autenticado" }, { status: 401 }) };
   const doc = await (await getMongoDb()).collection<StoredExpediente>("expedientes")
-    .findOne({ propietarioId: user.id, id });
-  if (!doc) return { response: Response.json({ error: "Expediente no encontrado." }, { status: 404 }) };
+    .findOne({ id });
+  if (!doc || !puedeAcceder(user, doc)) {
+    return { response: Response.json({ error: "Expediente no encontrado." }, { status: 404 }) };
+  }
   return { user, doc };
 }
 
@@ -37,9 +45,25 @@ export async function PUT(request: Request, { params }: Params) {
     if (body.version !== result.doc.version) {
       return Response.json({ error: "El expediente cambió en otra pestaña.", expediente: stripStoredFields(result.doc) }, { status: 409 });
     }
+
+    // Cuando quien escribe no es el dueño (Administrador corrigiendo el
+    // expediente de un Digitador), la bitácora la firma el servidor: se descarta
+    // la enviada por el cliente y se agrega una entrada con la identidad de la
+    // sesión. Así una corrección administrativa no puede quedar sin rastro ni
+    // inyectar movimientos falsos. El dueño conserva su bitácora tal cual.
+    const esAjeno = result.doc.propietarioId !== result.user.id;
+    const bitacora = esAjeno
+      ? [
+          ...result.doc.bitacora,
+          auditoriaAdministrativa(result.user.name, result.doc, body),
+        ]
+      : body.bitacora;
+
     const next: StoredExpediente = {
       ...body,
+      bitacora,
       propietarioId: result.doc.propietarioId,
+      dependencia: result.doc.dependencia,
       version: result.doc.version + 1,
       actualizado: new Date().toISOString(),
     };

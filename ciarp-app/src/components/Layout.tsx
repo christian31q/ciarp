@@ -51,9 +51,12 @@ function SidebarNav({
   route: Route;
   onNavigate: (r: Route) => void;
 }) {
+  const { usuario } = useStore();
+  // Solo los digitadores crean valoraciones: se oculta la entrada al wizard.
+  const items = usuario.rol === "Digitador" ? NAV : NAV.filter((i) => i.route !== "wizard");
   return (
     <nav className="flex flex-1 flex-col gap-1 px-3 py-4" aria-label="Navegación principal">
-      {NAV.map((item) => {
+      {items.map((item) => {
         const active = route === item.route;
         return (
           <button

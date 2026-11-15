@@ -24,7 +24,7 @@ function resumenPuntajeTxt(e: Expediente): string {
 }
 
 function Aplicacion({ onLogout }: { onLogout: () => void }) {
-  const { expedientes, siguienteSecuencia, usuario, guardar } = useStore();
+  const { expedientes, usuario, guardar } = useStore();
   const esDigitador = usuario.rol === "Digitador";
   const [route, setRoute] = useState<Route>("inicio");
   const [wizardExp, setWizardExp] = useState<Expediente | null>(null);
@@ -37,21 +37,27 @@ function Aplicacion({ onLogout }: { onLogout: () => void }) {
     if (r === "configuracion") setConfigTab(tab ?? "Perfil");
     if (r === "wizard") {
       if (usuario.rol !== "Digitador") return; // solo digitadores crean
-      setWizardExp(nuevoExpediente(siguienteSecuencia()));
+      setWizardExp(nuevoExpediente());
     }
     setRoute(r);
   };
 
   const nuevaValoracion = () => {
     if (usuario.rol !== "Digitador") return;
-    setWizardExp(nuevoExpediente(siguienteSecuencia()));
+    setWizardExp(nuevoExpediente());
     setRoute("wizard");
   };
 
   const continuar = (id: string) => {
     const e = expedientes.find((x) => x.id === id);
     if (e) {
-      setWizardExp({ ...e });
+      if (e.esDemo) {
+        // Clonar demo: se convierte en expediente real del usuario. El id lo
+        // asigna el servidor al primer guardado.
+        setWizardExp({ ...e, id: "", version: undefined, esDemo: false });
+      } else {
+        setWizardExp({ ...e });
+      }
       setRoute("wizard");
     }
   };
@@ -143,7 +149,7 @@ function Aplicacion({ onLogout }: { onLogout: () => void }) {
       )}
       {route === "wizard" && wizardExp && (
         <Wizard
-          key={wizardExp.id}
+          key={wizardExp.id || "nuevo"}
           inicial={wizardExp}
           onSalir={() => {
             setWizardExp(null);
@@ -158,6 +164,7 @@ function Aplicacion({ onLogout }: { onLogout: () => void }) {
       {route === "exportar" && <Exportar
           onDevolverEdicion={esDigitador && !operacion ? devolverEdicion : undefined}
           onSegundaValoracion={esDigitador && !operacion ? segundaValoracion : undefined}
+          onContinuar={!esDigitador && !operacion ? continuar : undefined}
         />}
       {route === "configuracion" && <Configuracion tabInicial={configTab} />}
       {route === "ayuda" && <Ayuda />}

@@ -2050,6 +2050,23 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  // Manejo unificado de errores de guardado. En conflicto de concurrencia
+  // (409), re-sincroniza el formulario con la versión del servidor para no
+  // reintentar a ciegas.
+  const manejarErrorGuardado = (error: unknown, fallback: string) => {
+    const conflicto = error as Error & { status?: number; expediente?: Expediente };
+    if (conflicto?.status === 409 && conflicto.expediente) {
+      setExp(conflicto.expediente);
+      setEstadoGuardado("error");
+      setErrorGuardado(
+        "El expediente se actualizó en otra pestaña. Se cargó la versión más reciente; revisa los cambios y vuelve a guardar.",
+      );
+      return;
+    }
+    setEstadoGuardado("error");
+    setErrorGuardado(error instanceof Error ? error.message : fallback);
+  };
+
   const guardarBorrador = async () => {
     if (guardando) return;
     const entry: BitacoraEntry = {
@@ -2076,8 +2093,7 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
       setEstadoGuardado("saved");
       window.setTimeout(() => setEstadoGuardado("idle"), 2500);
     } catch (error) {
-      setEstadoGuardado("error");
-      setErrorGuardado(error instanceof Error ? error.message : "No fue posible guardar el borrador.");
+      manejarErrorGuardado(error, "No fue posible guardar el borrador.");
     } finally {
       setGuardando(false);
     }
@@ -2132,8 +2148,7 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
       setEstadoGuardado("saved");
       setExito(saved);
     } catch (error) {
-        setEstadoGuardado("error");
-        setErrorGuardado(error instanceof Error ? error.message : "No fue posible finalizar la valoración.");
+      manejarErrorGuardado(error, "No fue posible finalizar la valoración.");
     } finally {
       setGuardando(false);
     }
@@ -2170,7 +2185,7 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
 
       <div>
         <p className="text-[13px] font-semibold uppercase tracking-wide text-text-secondary">
-          Valoración para ingreso docente · Paso {paso + 1} de 5 · {exp.id}
+          Valoración para ingreso docente · Paso {paso + 1} de 5 · {exp.id || "Nuevo expediente"}
         </p>
         <h2 className="text-[22px] font-bold text-navy">{PASOS[paso]}</h2>
       </div>

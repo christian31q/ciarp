@@ -4,10 +4,14 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:mongo": "node --import=tsx scripts/dev-mongo.ts",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "auth:create-test-user": "node --env-file=.env.local --import=tsx scripts/create-test-user.ts"
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "auth:create-test-user": "node --env-file=.env.local --import=tsx scripts/create-test-user.ts",
+    "expedientes:migrate": "node --env-file=.env.local --import=tsx scripts/migrate-expedientes.ts"
   },
   "dependencies": {
     "better-auth": "^1.7.21",
@@ -19,14 +23,16 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
-    "@types/node": "^20",
+    "@types/node": "^24.19.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.5",
+    "mongodb-memory-server": "^11.3.0",
     "postcss": "^8.5.32",
     "tailwindcss": "^4",
     "tsx": "^4.20.6",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^5.1.0"
   }
 }

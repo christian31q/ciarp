@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { FileText, GraduationCap, History, Landmark, RotateCcw } from "lucide-react";
+import { FileText, GraduationCap, History, Landmark, Pencil, RotateCcw } from "lucide-react";
 import { Button, Card, EmptyState, Modal, SearchInput, StatusBadge } from "../components/ui";
 import { enSegundaValoracion, fmtFecha, resumenPuntaje, useStore, type Expediente } from "../lib/store";
 import { descargarDocumento } from "../lib/pdf";
@@ -13,15 +13,18 @@ const POR_PAGINA = 10;
 export function Exportar({
   onDevolverEdicion,
   onSegundaValoracion,
+  onContinuar,
 }: {
   onDevolverEdicion?: (id: string) => void;
   onSegundaValoracion?: (id: string) => void;
+  onContinuar?: (id: string) => void;
 }) {
   const { expedientes } = useStore();
   const [q, setQ] = useState("");
   const [pagina, setPagina] = useState(1);
   const [pendingDevolver, setPendingDevolver] = useState<Expediente | null>(null);
   const [pendingSegunda, setPendingSegunda] = useState<Expediente | null>(null);
+  const [verHistorial, setVerHistorial] = useState<Expediente | null>(null);
 
   const completados = useMemo(
     () =>
@@ -119,6 +122,14 @@ export function Exportar({
                             <GraduationCap className="size-[15px]" /> Descargar valoración para el profesor
                           </Button>
                           <div className="flex flex-wrap justify-end gap-1">
+                            <Button variant="tertiary" className="gap-1.5 px-2 py-1 text-[12px]" onClick={() => setVerHistorial(e)}>
+                              <History className="size-[14px]" /> Historial
+                            </Button>
+                            {onContinuar && (
+                              <Button variant="tertiary" className="gap-1.5 px-2 py-1 text-[12px]" onClick={() => onContinuar(e.id)}>
+                                <Pencil className="size-[14px]" /> Editar valoración
+                              </Button>
+                            )}
                             {onDevolverEdicion && (
                               <Button variant="tertiary" className="gap-1.5 px-2 py-1 text-[12px]" onClick={() => setPendingDevolver(e)}>
                                 <RotateCcw className="size-[14px]" /> Editar expediente
@@ -186,6 +197,46 @@ export function Exportar({
           >
             <History className="size-4" /> Iniciar segunda valoración
           </Button>
+        </div>
+      </Modal>
+
+      <Modal open={!!verHistorial} onClose={() => setVerHistorial(null)} title="Historial del expediente">
+        {verHistorial && (
+          <>
+            <p className="text-[13px] text-text-secondary">
+              <strong className="text-text-primary">{verHistorial.id}</strong> · {verHistorial.docente.nombre || "—"}
+            </p>
+            {verHistorial.bitacora.length === 0 ? (
+              <p className="mt-4 text-[14px] text-text-secondary">El expediente no registra movimientos.</p>
+            ) : (
+              <ol className="mt-4 max-h-[380px] overflow-y-auto pr-1">
+                {verHistorial.bitacora.map((b, i) => (
+                  <li key={`${b.fecha}-${i}`} className="border-b border-border-soft py-2.5 last:border-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13px] font-semibold text-navy">{b.accion}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          b.rol === "Administrador"
+                            ? "bg-yellow/20 text-yellow-800"
+                            : "bg-navy/10 text-navy"
+                        }`}
+                      >
+                        {b.rol}
+                      </span>
+                      <span className="text-[11px] tabular-nums text-text-secondary">{b.fecha}</span>
+                    </div>
+                    <p className="mt-0.5 text-[12px] text-text-secondary">
+                      {b.usuario} · {b.elemento}
+                      {b.detalle ? ` — ${b.detalle}` : ""}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </>
+        )}
+        <div className="mt-5 flex justify-end">
+          <Button variant="tertiary" onClick={() => setVerHistorial(null)}>Cerrar</Button>
         </div>
       </Modal>
 

@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useRef,
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
@@ -10,14 +9,12 @@ import {
 } from "react";
 import {
   AlertCircle,
-  Check,
   CheckCircle2,
   Eye,
   EyeOff,
   Info,
   Loader2,
   Search,
-  UploadCloud,
   X,
 } from "lucide-react";
 
@@ -209,35 +206,6 @@ export function StatusBadge({ estado }: { estado: string }) {
   );
 }
 
-export function SoporteBadge({ estado }: { estado: string }) {
-  const map: Record<string, { cls: string; icon: ReactNode }> = {
-    "Pendiente de validación": {
-      cls: "bg-warning-bg text-warning",
-      icon: <AlertCircle className="size-3.5" />,
-    },
-    "Con observación": {
-      cls: "bg-error-bg text-error",
-      icon: <AlertCircle className="size-3.5" />,
-    },
-    Revisado: { cls: "bg-success-bg text-success", icon: <Check className="size-3.5" /> },
-    "Sin cargar": { cls: "bg-disabled text-text-secondary", icon: <Info className="size-3.5" /> },
-    "Pendiente de concepto": {
-      cls: "bg-warning-bg text-warning",
-      icon: <AlertCircle className="size-3.5" />,
-    },
-    Registrado: { cls: "bg-success-bg text-success", icon: <Check className="size-3.5" /> },
-  };
-  const m = map[estado] ?? map["Sin cargar"];
-  return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-semibold ${m.cls}`}
-    >
-      {m.icon}
-      {estado}
-    </span>
-  );
-}
-
 // --------------------------- Inline alert ---------------------------
 
 export function InlineAlert({
@@ -371,46 +339,6 @@ export function Drawer({
         </div>
         <div className="flex-1 overflow-auto px-5 py-4">{children}</div>
       </div>
-    </div>
-  );
-}
-
-// --------------------------- File upload ---------------------------
-
-export function FileUpload({
-  nombre,
-  onSelect,
-}: {
-  nombre?: string;
-  onSelect: (name: string) => void;
-}) {
-  const ref = useRef<HTMLInputElement>(null);
-  return (
-    <div>
-      <input
-        ref={ref}
-        type="file"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) onSelect(f.name);
-        }}
-      />
-      <button
-        type="button"
-        onClick={() => ref.current?.click()}
-        className="flex w-full items-center gap-3 rounded-[8px] border border-dashed border-border-soft bg-bg/40 px-4 py-3 text-left transition-colors hover:border-navy hover:bg-navy/5"
-      >
-        <UploadCloud className="size-5 text-navy" />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[14px] font-medium text-text-primary">
-            {nombre || "Seleccionar archivo"}
-          </p>
-          <p className="text-[12px] text-text-secondary">
-            Formatos autorizados por la institución
-          </p>
-        </div>
-      </button>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { auth, DEPENDENCIA_POR_DEFECTO } from "@/lib/auth";
 import { getMongoDb } from "@/lib/mongodb";
 
 type AuthSession = {
@@ -6,13 +6,15 @@ type AuthSession = {
     id: string;
     name: string;
     email: string;
-    role?: unknown;
-    active?: unknown;
   };
 };
 
 function isRole(value: unknown): value is "Digitador" | "Administrador" {
   return value === "Digitador" || value === "Administrador";
+}
+
+function normalizarEmail(email: string): string {
+  return email.trim().toLowerCase();
 }
 
 export async function GET(request: Request) {
@@ -32,7 +34,8 @@ export async function GET(request: Request) {
     const user = await (await getMongoDb()).collection("user").findOne<{
       role?: unknown;
       active?: unknown;
-    }>({ email: sessionUser.email });
+      dependencia?: unknown;
+    }>({ email: normalizarEmail(sessionUser.email) });
 
     if (!user || user.active !== true || !isRole(user.role)) {
       return Response.json(null, { status: 401 });
@@ -42,9 +45,13 @@ export async function GET(request: Request) {
       user: {
         id: sessionUser.id,
         name: sessionUser.name,
-        email: sessionUser.email,
+        email: normalizarEmail(sessionUser.email),
         role: user.role,
         active: true,
+        dependencia:
+          typeof user.dependencia === "string"
+            ? user.dependencia
+            : DEPENDENCIA_POR_DEFECTO,
       },
     });
   } catch (error) {

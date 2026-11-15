@@ -1,5 +1,7 @@
 import { BookOpen, LifeBuoy, Mail, Phone } from "lucide-react";
-import { Button, Card } from "../components/ui";
+import { Card } from "../components/ui";
+
+const SOPORTE_EMAIL = "soporte.valoracion@unimilitar.edu.co";
 
 export function Ayuda() {
   return (
@@ -15,9 +17,12 @@ export function Ayuda() {
             docente conforme al Decreto 1279 de 2002.
           </p>
         </div>
-        <Button variant="secondary" className="self-start">
-          Abrir manual
-        </Button>
+        <a
+          href={`mailto:${SOPORTE_EMAIL}?subject=${encodeURIComponent("Solicitud manual de uso CIARP")}`}
+          className="inline-flex min-h-[44px] items-center justify-center gap-2 self-start rounded-[8px] bg-navy px-4 text-[14px] font-semibold leading-5 text-white transition-colors hover:bg-navy-600"
+        >
+          Solicitar manual
+        </a>
       </Card>
 
       <Card className="flex flex-col gap-4 p-6">
@@ -28,14 +33,19 @@ export function Ayuda() {
           <h2 className="text-[18px] font-semibold text-navy">Contacto con soporte</h2>
           <div className="mt-3 flex flex-col gap-2 text-[14px] text-text-primary">
             <span className="inline-flex items-center gap-2">
-              <Mail className="size-4 text-text-secondary" /> soporte.valoracion@unimilitar.edu.co
+              <Mail className="size-4 text-text-secondary" /> {SOPORTE_EMAIL}
             </span>
             <span className="inline-flex items-center gap-2">
               <Phone className="size-4 text-text-secondary" /> (601) 650 0000 · ext. 1450
             </span>
           </div>
         </div>
-        <Button className="self-start">Contactar soporte</Button>
+        <a
+          href={`mailto:${SOPORTE_EMAIL}`}
+          className="inline-flex min-h-[44px] items-center justify-center gap-2 self-start rounded-[8px] bg-yellow px-4 text-[14px] font-semibold leading-5 text-navy transition-colors hover:bg-yellow-600"
+        >
+          Contactar soporte
+        </a>
       </Card>
     </div>
   );

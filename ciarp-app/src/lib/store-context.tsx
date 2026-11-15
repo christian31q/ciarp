@@ -27,9 +27,15 @@ export function StoreProvider({
   usuarioInicial: UsuarioSistema;
 }) {
   const [persistidos, setPersistidos] = useState<Expediente[]>([]);
+  // Los expedientes de ejemplo son material didáctico para el Digitador: le
+  // muestran cómo se ve un expediente completo. El Administrador trabaja solo
+  // con expedientes reales de su dependencia.
   const expedientes = useMemo(
-    () => [...persistidos, ...EXPEDIENTES_DEMO.map((e) => ({ ...e, esDemo: true }))],
-    [persistidos],
+    () =>
+      usuarioInicial.rol === "Digitador"
+        ? [...persistidos, ...EXPEDIENTES_DEMO.map((e) => ({ ...e, esDemo: true }))]
+        : persistidos,
+    [persistidos, usuarioInicial.rol],
   );
 
   useEffect(() => {
@@ -42,7 +48,7 @@ export function StoreProvider({
       .catch((error) => console.error("[expedientes] Load failed", error));
   }, []);
 
-  const upsert = (e: Expediente) =>
+  const upsert = useCallback((e: Expediente) => {
     setPersistidos((prev) => {
       const i = prev.findIndex((x) => x.id === e.id);
       if (i === -1) return [e, ...prev];
@@ -50,19 +56,34 @@ export function StoreProvider({
       copy[i] = e;
       return copy;
     });
+  }, []);
 
-  const guardar = async (e: Expediente): Promise<Expediente> => {
-    if (e.esDemo) return e;
-    const response = await fetch(e.version ? `/api/expedientes/${encodeURIComponent(e.id)}` : "/api/expedientes", {
-      method: e.version ? "PUT" : "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify(e),
-    });
-    const data = (await response.json().catch(() => null)) as Expediente | { error?: string; expediente?: Expediente } | null;
+  const guardar = useCallback(async (e: Expediente): Promise<Expediente> => {
+    // Un demo abierto para editar se convierte en expediente real del usuario:
+    // no tiene `version`, así que se envía como POST y el servidor le asigna un
+    // id nuevo y descarta la marca `esDemo`.
+    const response = await fetch(
+      e.version ? `/api/expedientes/${encodeURIComponent(e.id)}` : "/api/expedientes",
+      {
+        method: e.version ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(e),
+      },
+    );
+    const data = (await response.json().catch(() => null)) as
+      | Expediente
+      | { error?: string; expediente?: Expediente }
+      | null;
     if (!response.ok) {
-      const error = data && "error" in data && data.error ? data.error : "No fue posible guardar el expediente.";
-      throw Object.assign(new Error(error), { status: response.status, expediente: data && "expediente" in data ? data.expediente : undefined });
+      const error =
+        data && "error" in data && data.error
+          ? data.error
+          : "No fue posible guardar el expediente.";
+      throw Object.assign(new Error(error), {
+        status: response.status,
+        expediente: data && "expediente" in data ? data.expediente : undefined,
+      });
     }
     const saved = data as Expediente;
     setPersistidos((prev) => {
@@ -70,20 +91,11 @@ export function StoreProvider({
       return index === -1 ? [saved, ...prev] : prev.map((item, i) => (i === index ? saved : item));
     });
     return saved;
-  };
-
-  const siguienteSecuencia = useCallback(
-    () =>
-      Math.max(
-        0,
-        ...expedientes.map((e) => Number(e.id.match(/-(\d+)$/)?.[1] ?? 0)),
-      ) + 1,
-    [expedientes],
-  );
+  }, []);
 
   const value = useMemo(
-    () => ({ usuario: usuarioInicial, expedientes, upsert, guardar, siguienteSecuencia }),
-    [usuarioInicial, expedientes, siguienteSecuencia]
+    () => ({ usuario: usuarioInicial, expedientes, upsert, guardar }),
+    [usuarioInicial, expedientes, upsert, guardar],
   );
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }

@@ -37,27 +37,6 @@ export interface UsuarioSistema {
   rol: Rol;
 }
 
-export const USUARIOS_DEMO: (UsuarioSistema & { pass: string })[] = [
-  {
-    usuario: "digitador",
-    pass: "1234",
-    nombre: "Carlos Rueda Mora",
-    correo: "crueda@unimilitar.edu.co",
-    dependencia: "División de Gestión del Talento Humano",
-    iniciales: "CR",
-    rol: "Digitador",
-  },
-  {
-    usuario: "admin",
-    pass: "1234",
-    nombre: "María Fernanda Ospina",
-    correo: "mfospina@unimilitar.edu.co",
-    dependencia: "División de Gestión del Talento Humano",
-    iniciales: "MO",
-    rol: "Administrador",
-  },
-];
-
 // --------------------------- Bitácora ---------------------------
 
 export interface BitacoraEntry {
@@ -803,7 +782,7 @@ function bit(accion: string, elemento: string, detalle?: string): BitacoraEntry 
 const demo: Expediente[] = [
   // ── TEST-1001 · Ingeniería de Software · EN PROCESO ──────────────────────
   {
-    id: "VAL-2026-0001",
+    id: "DEMO-001",
     docente: {
       nombre: "Laura Marcela Rincón Torres",
       identificacion: "TEST-1001",
@@ -927,7 +906,7 @@ const demo: Expediente[] = [
 
   // ── TEST-1002 · Medicina · EN PROCESO ────────────────────────────────────
   {
-    id: "VAL-2026-0002",
+    id: "DEMO-002",
     docente: {
       nombre: "Andrés Felipe Cárdenas Mejía",
       identificacion: "TEST-1002",
@@ -1055,7 +1034,7 @@ const demo: Expediente[] = [
 
   // ── TEST-1003 · Ciencias Sociales · EN PROCESO ───────────────────────────
   {
-    id: "VAL-2026-0003",
+    id: "DEMO-003",
     docente: {
       nombre: "Natalia Andrea Salazar Gómez",
       identificacion: "TEST-1003",
@@ -1190,7 +1169,7 @@ const demo: Expediente[] = [
 
   // ── TEST-1004 · Artes y Humanidades · EN PROCESO ─────────────────────────
   {
-    id: "VAL-2026-0004",
+    id: "DEMO-004",
     docente: {
       nombre: "Camilo Esteban Pardo León",
       identificacion: "TEST-1004",
@@ -1297,7 +1276,7 @@ const demo: Expediente[] = [
 
   // ── TEST-1005 · Administración · FINALIZADO ──────────────────────────────
   {
-    id: "VAL-2026-0005",
+    id: "DEMO-005",
     docente: {
       nombre: "Juliana Marcela Herrera Castro",
       identificacion: "TEST-1005",
@@ -1442,7 +1421,7 @@ const demo: Expediente[] = [
 
   // ── TEST-1006 · Ciencias Naturales · FINALIZADO ──────────────────────────
   {
-    id: "VAL-2026-0006",
+    id: "DEMO-006",
     docente: {
       nombre: "Ricardo Andrés Molina Vélez",
       identificacion: "TEST-1006",
@@ -1551,7 +1530,7 @@ const demo: Expediente[] = [
 
   // ── TEST-1007 · Educación · FINALIZADO ───────────────────────────────────
   {
-    id: "VAL-2026-0007",
+    id: "DEMO-007",
     docente: {
       nombre: "María Fernanda Torres Ruiz",
       identificacion: "TEST-1007",
@@ -1726,7 +1705,7 @@ const demo: Expediente[] = [
 
   // ── TEST-1008 · Ingeniería Industrial · FINALIZADO ────────────────────────
   {
-    id: "VAL-2026-0008",
+    id: "DEMO-008",
     docente: {
       nombre: "Santiago Alejandro Gómez Restrepo",
       identificacion: "TEST-1008",
@@ -1860,10 +1839,10 @@ const demo: Expediente[] = [
 
 // --------------------------- Store ---------------------------
 
-export function nuevoExpediente(secuencia: number): Expediente {
-  const num = String(secuencia).padStart(4, "0");
+export function nuevoExpediente(): Expediente {
   return {
-    id: `VAL-2026-${num}`,
+    // El id lo asigna el servidor al primer guardado (contador atómico).
+    id: "",
     docente: { nombre: "", identificacion: "", facultad: "", dedicacion: "", sede: "" },
     categoria: "",
     formacion: [],
@@ -1884,7 +1863,6 @@ export interface StoreCtx {
   expedientes: Expediente[];
   upsert: (e: Expediente) => void;
   guardar: (e: Expediente) => Promise<Expediente>;
-  siguienteSecuencia: () => number;
 }
 
 export { demo as EXPEDIENTES_DEMO };

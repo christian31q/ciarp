@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { auth, DEPENDENCIA_POR_DEFECTO } from "@/lib/auth";
 import { getMongoDb } from "@/lib/mongodb";
 
 export type AppRole = "Digitador" | "Administrador";
@@ -8,10 +8,15 @@ export type CurrentUser = {
   name: string;
   email: string;
   role: AppRole;
+  dependencia: string;
 };
 
 function isRole(value: unknown): value is AppRole {
   return value === "Digitador" || value === "Administrador";
+}
+
+function normalizarEmail(email: string): string {
+  return email.trim().toLowerCase();
 }
 
 export async function getCurrentUser(request: Request): Promise<CurrentUser | null> {
@@ -36,7 +41,8 @@ export async function getCurrentUser(request: Request): Promise<CurrentUser | nu
   const fallbackUser = await (await getMongoDb()).collection("user").findOne<{
     role?: unknown;
     active?: unknown;
-  }>({ email: sessionUser.email });
+    dependencia?: unknown;
+  }>({ email: normalizarEmail(sessionUser.email) });
 
   if (!fallbackUser || fallbackUser.active !== true || !isRole(fallbackUser.role)) {
     return null;
@@ -45,7 +51,11 @@ export async function getCurrentUser(request: Request): Promise<CurrentUser | nu
   return {
     id: sessionUser.id,
     name: sessionUser.name,
-    email: sessionUser.email,
+    email: normalizarEmail(sessionUser.email),
     role: fallbackUser.role,
+    dependencia:
+      typeof fallbackUser.dependencia === "string"
+        ? fallbackUser.dependencia
+        : DEPENDENCIA_POR_DEFECTO,
   };
 }

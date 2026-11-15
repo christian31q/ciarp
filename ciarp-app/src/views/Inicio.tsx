@@ -14,7 +14,6 @@ import {
 
 const POR_PAGINA = 10;
 const SEDES = ["Todas", "Sede Calle 100", "Sede Cajicá"] as const;
-const ESTADOS = ["Todos", "En proceso", "Completada"] as const;
 const FACULTADES_LISTA = [
   "Facultad de Ingeniería",
   "Facultad de Medicina",
@@ -128,12 +127,34 @@ function AdminEditDocente({
           </Select>
         </Field>
         <Field label="Dedicación">
-          <Select value={d.dedicacion} onChange={(e) => setD({ ...d, dedicacion: e.target.value as "Tiempo completo" | "Medio tiempo" | "" })}>
+          <Select
+            value={d.dedicacion}
+            onChange={(e) => {
+              const valor = e.target.value as Expediente["docente"]["dedicacion"];
+              setD({
+                ...d,
+                dedicacion: valor,
+                horasDedicacion: valor === "Horas semanales" ? d.horasDedicacion : undefined,
+              });
+            }}
+          >
             <option value="">Seleccione…</option>
             <option>Tiempo completo</option>
             <option>Medio tiempo</option>
+            <option>Horas semanales</option>
           </Select>
         </Field>
+        {d.dedicacion === "Horas semanales" && (
+          <Field label="Horas semanales de dedicación">
+            <Input
+              type="number"
+              min={1}
+              value={d.horasDedicacion ?? ""}
+              onChange={(e) => setD({ ...d, horasDedicacion: e.target.value })}
+              placeholder="Ej. 24"
+            />
+          </Field>
+        )}
       </div>
       <div className="flex gap-2">
         <Button variant="tertiary" onClick={onCancelar} className="flex-1">Cancelar</Button>
@@ -156,6 +177,7 @@ function DetalleDrawer({
 }) {
   const { usuario, upsert, guardar: guardarExpediente } = useStore();
   const esAdmin = usuario.rol === "Administrador";
+  const esDigitador = usuario.rol === "Digitador";
   const r = resumenPuntaje(exp);
   const [tab, setTab] = useState<"info" | "auditoria" | "editar">("info");
 
@@ -255,9 +277,9 @@ function DetalleDrawer({
               <p className="text-[11px] text-text-secondary">
                 Genera un PDF con el resumen del expediente. En el diálogo de impresión seleccione “Guardar como PDF”.
               </p>
-              {exp.estado === "En proceso" && (
+              {exp.estado === "En proceso" && (esDigitador || esAdmin) && (
                 <Button onClick={() => { onClose(); onContinuar(exp.id); }}>
-                  Editar / Continuar
+                  {esAdmin ? "Editar expediente" : "Editar / Continuar"}
                 </Button>
               )}
             </div>
@@ -298,9 +320,12 @@ export function Inicio({
 }) {
   const { expedientes, usuario } = useStore();
   const esDigitador = usuario.rol === "Digitador";
+  const esAdmin = usuario.rol === "Administrador";
 
   const [q, setQ] = useState("");
-  const [filtroEstado] = useState<"En proceso">("En proceso");
+  // Inicio muestra los expedientes "En proceso"; los completados viven en
+  // «Valoraciones completadas» (Exportar).
+  const filtroEstado = "En proceso" as const;
   const [filtroSede, setFiltroSede] = useState<(typeof SEDES)[number]>("Todas");
   const [filtroFacultad, setFiltroFacultad] = useState("Todas");
   const [filtroDedicacion, setFiltroDedicacion] = useState("Todas");
@@ -341,7 +366,7 @@ export function Inicio({
       return b.creado.localeCompare(a.creado);
     });
     return arr;
-  }, [expedientes, q, filtroEstado, filtroSede, filtroFacultad, filtroDedicacion, filtroFechaDesde, filtroFechaHasta, orden]);
+  }, [expedientes, q, filtroSede, filtroFacultad, filtroDedicacion, filtroFechaDesde, filtroFechaHasta, orden]);
 
   const totalPag = Math.max(1, Math.ceil(filtrados.length / POR_PAGINA));
   const pag = Math.min(pagina, totalPag);
@@ -486,8 +511,10 @@ export function Inicio({
                       <td className="px-4 py-3">
                         <div className="flex justify-end gap-3">
                           <button onClick={() => setVer(e)} className="text-[13px] font-semibold text-navy hover:underline">Ver</button>
-                          {e.estado === "En proceso" && esDigitador && (
-                            <button onClick={() => onContinuar(e.id)} className="text-[13px] font-semibold text-navy hover:underline">Continuar</button>
+                          {e.estado === "En proceso" && (esDigitador || esAdmin) && (
+                            <button onClick={() => onContinuar(e.id)} className="text-[13px] font-semibold text-navy hover:underline">
+                              {esAdmin ? "Editar" : "Continuar"}
+                            </button>
                           )}
                         </div>
                       </td>

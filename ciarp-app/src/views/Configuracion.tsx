@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { Lock } from "lucide-react";
 import {
   Button,
@@ -10,6 +10,7 @@ import {
   Tabs,
 } from "../components/ui";
 import { useStore } from "../lib/store";
+import { cambiarContrasena } from "../lib/auth";
 import {
   PARAMS,
   PUNTOS_CATEGORIA,
@@ -18,6 +19,7 @@ import {
 } from "../lib/rules";
 
 const TABS = ["Perfil", "Seguridad", "Parámetros de valoración"];
+const MIN_LONGITUD = 12;
 
 export function Configuracion({ tabInicial = "Perfil" }: { tabInicial?: string }) {
   const { usuario } = useStore();
@@ -40,32 +42,25 @@ export function Configuracion({ tabInicial = "Perfil" }: { tabInicial?: string }
 }
 
 function Perfil({ usuario }: { usuario: ReturnType<typeof useStore>["usuario"] }) {
-  const [guardado, setGuardado] = useState(false);
   return (
-    <form
-      className="flex max-w-xl flex-col gap-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        setGuardado(true);
-        setTimeout(() => setGuardado(false), 2500);
-      }}
-    >
+    <div className="flex max-w-xl flex-col gap-4">
+      <InlineAlert tone="info">
+        Los datos de la cuenta (correo, dependencia y rol) son administrados por el
+        administrador del sistema y no se modifican desde esta pantalla.
+      </InlineAlert>
       <Field label="Nombre">
-        <Input defaultValue={usuario.nombre} />
+        <Input value={usuario.nombre} readOnly disabled />
       </Field>
       <Field label="Correo institucional">
-        <Input defaultValue={usuario.correo} type="email" />
+        <Input value={usuario.correo} type="email" readOnly disabled />
       </Field>
       <Field label="Dependencia">
-        <Input defaultValue={usuario.dependencia} />
+        <Input value={usuario.dependencia} readOnly disabled />
       </Field>
-      <div className="flex items-center gap-3">
-        <Button type="submit" variant="secondary">
-          Guardar cambios
-        </Button>
-        {guardado && <span className="text-[13px] font-medium text-success">Cambios guardados.</span>}
-      </div>
-    </form>
+      <Field label="Rol">
+        <Input value={usuario.rol} readOnly disabled />
+      </Field>
+    </div>
   );
 }
 
@@ -73,37 +68,85 @@ function Seguridad() {
   const [f, setF] = useState({ actual: "", nueva: "", confirmar: "" });
   const [err, setErr] = useState<Record<string, string>>({});
   const [ok, setOk] = useState(false);
+  const [cargando, setCargando] = useState(false);
+  const [errorGeneral, setErrorGeneral] = useState("");
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     const errs: Record<string, string> = {};
     if (!f.actual) errs.actual = "Ingrese la contraseña actual.";
-    if (f.nueva.length < 8) errs.nueva = "Mínimo 8 caracteres.";
-    if (f.confirmar !== f.nueva) errs.confirmar = "Las contraseñas no coinciden.";
+    if (!f.nueva) errs.nueva = "Ingrese la nueva contraseña.";
+    else if (f.nueva.length < MIN_LONGITUD)
+      errs.nueva = `La contraseña debe tener al menos ${MIN_LONGITUD} caracteres.`;
+    if (!f.confirmar) errs.confirmar = "Confirme la nueva contraseña.";
+    else if (f.confirmar !== f.nueva) errs.confirmar = "Las contraseñas no coinciden.";
     setErr(errs);
-    if (Object.keys(errs).length === 0) {
+    setErrorGeneral("");
+    if (Object.keys(errs).length > 0) return;
+
+    setCargando(true);
+    try {
+      await cambiarContrasena(f.actual, f.nueva);
       setOk(true);
       setF({ actual: "", nueva: "", confirmar: "" });
-      setTimeout(() => setOk(false), 2500);
+      setTimeout(() => setOk(false), 3000);
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "No fue posible cambiar la contraseña.";
+      // El mensaje genérico de Better Auth ante contraseña actual incorrecta.
+      setErrorGeneral(
+        /contraseña|password|invalid|incorrect/i.test(msg)
+          ? "La contraseña actual no es correcta."
+          : msg,
+      );
+    } finally {
+      setCargando(false);
     }
   };
 
   return (
     <form className="flex max-w-xl flex-col gap-4" onSubmit={submit}>
       <Field label="Contraseña actual" required error={err.actual}>
-        <PasswordInput value={f.actual} error={!!err.actual} onChange={(e) => setF({ ...f, actual: e.target.value })} />
+        <PasswordInput
+          value={f.actual}
+          error={!!err.actual}
+          autoComplete="current-password"
+          onChange={(e) => setF({ ...f, actual: e.target.value })}
+        />
       </Field>
-      <Field label="Nueva contraseña" required error={err.nueva}>
-        <PasswordInput value={f.nueva} error={!!err.nueva} onChange={(e) => setF({ ...f, nueva: e.target.value })} />
+      <Field
+        label="Nueva contraseña"
+        required
+        error={err.nueva}
+        hint={`Mínimo ${MIN_LONGITUD} caracteres.`}
+      >
+        <PasswordInput
+          value={f.nueva}
+          error={!!err.nueva}
+          autoComplete="new-password"
+          onChange={(e) => setF({ ...f, nueva: e.target.value })}
+        />
       </Field>
       <Field label="Confirmar nueva contraseña" required error={err.confirmar}>
-        <PasswordInput value={f.confirmar} error={!!err.confirmar} onChange={(e) => setF({ ...f, confirmar: e.target.value })} />
+        <PasswordInput
+          value={f.confirmar}
+          error={!!err.confirmar}
+          autoComplete="new-password"
+          onChange={(e) => setF({ ...f, confirmar: e.target.value })}
+        />
       </Field>
-      <div className="flex items-center gap-3">
-        <Button type="submit" variant="secondary">
-          Cambiar contraseña
+      {errorGeneral && <InlineAlert tone="error">{errorGeneral}</InlineAlert>}
+      {ok && (
+        <InlineAlert tone="success">
+          Contraseña actualizada. Las demás sesiones fueron cerradas por seguridad.
+        </InlineAlert>
+      )}
+      <div>
+        <Button type="submit" variant="secondary" loading={cargando}>
+          {cargando ? "Cambiando..." : "Cambiar contraseña"}
         </Button>
-        {ok && <span className="text-[13px] font-medium text-success">Contraseña actualizada.</span>}
       </div>
     </form>
   );

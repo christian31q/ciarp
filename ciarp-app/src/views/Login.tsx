@@ -1,54 +1,34 @@
 import { useState } from "react";
-import { CheckCircle2, ShieldCheck, Pencil } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 import { Button, Card, Field, InlineAlert, Input, PasswordInput } from "../components/ui";
 import { Logo } from "../components/Layout";
-import { signIn } from "../lib/auth";
-import type { Rol, UsuarioSistema } from "../lib/store";
-
-const ROLES: { rol: Rol; label: string; descripcion: string; icon: typeof Pencil; color: string }[] = [
-  {
-    rol: "Digitador",
-    label: "Usuario digitador",
-    descripcion: "Crear valoraciones, editar información de docentes y verificar toda la información.",
-    icon: Pencil,
-    color: "navy",
-  },
-  {
-    rol: "Administrador",
-    label: "Administrador",
-    descripcion: "Auditar el historial de cambios y editar información de docentes.",
-    icon: ShieldCheck,
-    color: "yellow",
-  },
-];
+import { signIn, solicitarRestablecer } from "../lib/auth";
+import type { UsuarioSistema } from "../lib/store";
 
 export function Login({ onLogin }: { onLogin: (u: UsuarioSistema) => void }) {
   const [vista, setVista] = useState<"login" | "recuperar" | "enviado">("login");
   const [usuario, setUsuario] = useState("");
   const [pass, setPass] = useState("");
-  const [rolSeleccionado, setRolSeleccionado] = useState<Rol | "">("");
-  const [errores, setErrores] = useState<{ usuario?: string; pass?: string; rol?: string }>({});
+  const [errores, setErrores] = useState<{ usuario?: string; pass?: string }>({});
   const [correo, setCorreo] = useState("");
   const [cargando, setCargando] = useState(false);
   const [errorGeneral, setErrorGeneral] = useState("");
+
+  // Estado del flujo de recuperación de contraseña.
+  const [recuperando, setRecuperando] = useState(false);
+  const [errorRecuperacion, setErrorRecuperacion] = useState("");
 
   const entrar = async () => {
     const e: typeof errores = {};
     if (!usuario.trim()) e.usuario = "Ingrese su correo.";
     if (!pass.trim()) e.pass = "Ingrese su contraseña.";
-    if (!rolSeleccionado) e.rol = "Seleccione un rol para continuar.";
     setErrores(e);
     if (Object.keys(e).length > 0) return;
-    if (rolSeleccionado === "") return;
 
     setCargando(true);
     setErrorGeneral("");
     try {
-      const authenticatedUser = await signIn(
-        usuario.trim(),
-        pass,
-        rolSeleccionado,
-      );
+      const authenticatedUser = await signIn(usuario.trim(), pass);
       onLogin(authenticatedUser);
     } catch (error) {
       setErrorGeneral(
@@ -58,6 +38,28 @@ export function Login({ onLogin }: { onLogin: (u: UsuarioSistema) => void }) {
       );
     } finally {
       setCargando(false);
+    }
+  };
+
+  const solicitarRecuperacion = async () => {
+    if (!correo.trim()) {
+      setErrorRecuperacion("Ingrese su correo institucional.");
+      return;
+    }
+    setRecuperando(true);
+    setErrorRecuperacion("");
+    try {
+      await solicitarRestablecer(correo);
+      // Mensaje genérico a propósito: no confirma si la cuenta existe o no.
+      setVista("enviado");
+    } catch (error) {
+      setErrorRecuperacion(
+        error instanceof Error
+          ? error.message
+          : "No fue posible solicitar el restablecimiento.",
+      );
+    } finally {
+      setRecuperando(false);
     }
   };
 
@@ -111,7 +113,7 @@ export function Login({ onLogin }: { onLogin: (u: UsuarioSistema) => void }) {
           {/* Header compacto solo en escritorio */}
           <div className="mb-6 hidden flex-col gap-1 lg:flex">
             <h2 className="text-[22px] font-bold text-navy">Iniciar sesión</h2>
-            <p className="text-[14px] text-text-secondary">Seleccione su rol y acceda al sistema.</p>
+            <p className="text-[14px] text-text-secondary">Ingrese con su cuenta institucional.</p>
           </div>
 
         <Card className="p-6 md:p-7">
@@ -120,56 +122,6 @@ export function Login({ onLogin }: { onLogin: (u: UsuarioSistema) => void }) {
               className="flex flex-col gap-5"
               onSubmit={(e) => { e.preventDefault(); entrar(); }}
             >
-              {/* Selector de rol */}
-              <div>
-                <p className="mb-2 text-[13px] font-semibold text-text-primary">
-                  Seleccione su rol <span className="text-error">*</span>
-                </p>
-                <div className="flex flex-col gap-2">
-                  {ROLES.map(({ rol, label, descripcion, icon: Icon, color }) => {
-                    const activo = rolSeleccionado === rol;
-                    return (
-                      <button
-                        key={rol}
-                        type="button"
-                        onClick={() => { setRolSeleccionado(rol); setErrores((prev) => ({ ...prev, rol: undefined })); }}
-                        className={`flex items-start gap-3 rounded-[10px] border px-4 py-3 text-left transition-all ${
-                          activo
-                            ? color === "yellow"
-                              ? "border-yellow bg-yellow/10 ring-1 ring-yellow"
-                              : "border-navy bg-navy/8 ring-1 ring-navy"
-                            : "border-border-soft bg-bg/60 hover:border-navy/30 hover:bg-navy/5"
-                        }`}
-                      >
-                        <span className={`mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full ${
-                          activo
-                            ? color === "yellow" ? "bg-yellow text-white" : "bg-navy text-white"
-                            : "bg-disabled text-text-secondary"
-                        }`}>
-                          <Icon className="size-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <p className={`text-[14px] font-semibold leading-tight ${activo ? "text-navy" : "text-text-primary"}`}>
-                            {label}
-                          </p>
-                          <p className="mt-0.5 text-[12px] leading-snug text-text-secondary">{descripcion}</p>
-                        </div>
-                        <span className={`ml-auto mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border-2 ${
-                          activo
-                            ? color === "yellow" ? "border-yellow bg-yellow" : "border-navy bg-navy"
-                            : "border-border-soft bg-surface"
-                        }`}>
-                          {activo && <span className="size-1.5 rounded-full bg-white" />}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {errores.rol && (
-                  <p className="mt-1.5 text-[12px] text-error">{errores.rol}</p>
-                )}
-              </div>
-
               <div className="flex flex-col gap-3">
                 <Field label="Correo" required error={errores.usuario}>
                   <Input
@@ -193,12 +145,12 @@ export function Login({ onLogin }: { onLogin: (u: UsuarioSistema) => void }) {
 
               {errorGeneral && <InlineAlert tone="error">{errorGeneral}</InlineAlert>}
 
-              <Button type="submit" className="w-full" disabled={cargando}>
+              <Button type="submit" className="w-full" loading={cargando}>
                 {cargando ? "Verificando..." : "Iniciar sesión"}
               </Button>
               <button
                 type="button"
-                onClick={() => setVista("recuperar")}
+                onClick={() => { setVista("recuperar"); setErrorRecuperacion(""); setCorreo(""); }}
                 className="mx-auto text-[13px] font-semibold text-navy hover:underline"
               >
                 ¿Olvidaste tu contraseña?
@@ -209,22 +161,27 @@ export function Login({ onLogin }: { onLogin: (u: UsuarioSistema) => void }) {
           {vista === "recuperar" && (
             <form
               className="flex flex-col gap-4"
-              onSubmit={(e) => { e.preventDefault(); setVista("enviado"); }}
+              onSubmit={(e) => { e.preventDefault(); solicitarRecuperacion(); }}
             >
               <div>
                 <h2 className="text-[18px] font-semibold text-navy">Recuperar contraseña</h2>
                 <p className="mt-1 text-[13px] text-text-secondary">
-                  Ingresa tu usuario o correo institucional para solicitar la recuperación.
+                  Ingresa tu correo institucional para solicitar la recuperación.
                 </p>
               </div>
-              <Field label="Usuario o correo institucional" required>
+              <Field label="Correo institucional" required error={errorRecuperacion}>
                 <Input
                   value={correo}
                   onChange={(e) => setCorreo(e.target.value)}
+                  type="email"
+                  autoComplete="email"
                   placeholder="usuario@unimilitar.edu.co"
                 />
               </Field>
-              <Button type="submit" className="w-full">Solicitar recuperación</Button>
+              {errorRecuperacion && <InlineAlert tone="error">{errorRecuperacion}</InlineAlert>}
+              <Button type="submit" className="w-full" loading={recuperando}>
+                {recuperando ? "Enviando..." : "Solicitar recuperación"}
+              </Button>
               <button
                 type="button"
                 onClick={() => setVista("login")}
@@ -238,7 +195,7 @@ export function Login({ onLogin }: { onLogin: (u: UsuarioSistema) => void }) {
           {vista === "enviado" && (
             <div className="flex flex-col gap-4">
               <InlineAlert tone="success">
-                Si el usuario existe, enviaremos las instrucciones de recuperación al correo institucional asociado.
+                Si el correo existe, enviaremos las instrucciones de recuperación al correo institucional asociado.
               </InlineAlert>
               <div className="flex items-center gap-2 text-[13px] text-text-secondary">
                 <CheckCircle2 className="size-4 text-success" />
