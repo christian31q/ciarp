@@ -23,7 +23,17 @@ un segundo servidor.
 Configure estas variables en `.env.local` sin publicar sus valores:
 
 - `MONGODB_URI`: URI privada de conexión a MongoDB.
-- `MONGODB_DB`: nombre de la base de datos.
+- `MONGODB_DB`: nombre de la base de datos (`ciarp_dev` en las configuraciones
+  acordadas).
+- `MONGODB_EXPEDIENTES_COLLECTION`: colección usada para listar, crear,
+  consultar, editar, exportar y migrar expedientes. Usa `expedientes` para
+  pruebas y `expedientes_cliente` para el cliente; si se omite, conserva
+  `expedientes`.
+- `CIARP_MOSTRAR_EXPEDIENTES_DEMO`: `false` por defecto. Cámbiala explícitamente
+  a `true` solo para mostrar los expedientes demo en la colección
+  `expedientes`. En `expedientes_cliente` los demos nunca se agregan: la
+  aplicación muestra únicamente los documentos devueltos por su API, incluso si
+  esa colección está vacía.
 - `BETTER_AUTH_SECRET`: secreto privado para Better Auth.
 - `BETTER_AUTH_URL`: URL base de la aplicación (`http://localhost:3000` en local).
 - `BETTER_AUTH_TRUSTED_ORIGINS`: orígenes permitidos, separados por comas
@@ -44,6 +54,15 @@ Variables privadas del script de usuarios de prueba:
 Consulta `.env.example` para los nombres y la configuración local esperada.
 Nunca incluyas `.env.local` en commits.
 
+Configura estas variables en el entorno del servidor (y en `.env.local` para
+desarrollo): `MONGODB_DB=ciarp_dev` y
+`MONGODB_EXPEDIENTES_COLLECTION=expedientes` para pruebas; para el cliente,
+`MONGODB_EXPEDIENTES_COLLECTION=expedientes_cliente` y
+`CIARP_MOSTRAR_EXPEDIENTES_DEMO=false`. Al cambiar variables del servidor,
+reinicia el proceso de la aplicación para que las tome. No hace falta
+reconstruirla por estas variables; solo reconstruye si cambias variables
+`NEXT_PUBLIC_*` u otros valores incorporados durante el build.
+
 ## Roles y visibilidad (jerarquía explícita)
 
 El rol **no** lo declara el cliente: se deriva de la cuenta en el servidor
@@ -63,7 +82,9 @@ administrativa no puede quedar sin rastro ni inyectar movimientos falsos.
 
 El identificador de un expediente (`VAL-AAAA-####`) lo asigna el servidor con un
 contador atómico en la colección `contadores`; el `id` enviado por el cliente se
-descarta. La actualización usa control de concurrencia optimista: si el
+descarta. Cada colección tiene su contador: `expedientes` conserva el contador
+legacy `expediente` y otras colecciones usan un contador propio. La actualización
+usa control de concurrencia optimista: si el
 expediente cambió en otra pestaña, la API responde `409` con la versión vigente
 y la interfaz re-sincroniza el formulario.
 

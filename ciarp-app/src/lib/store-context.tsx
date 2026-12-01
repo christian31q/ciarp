@@ -27,21 +27,22 @@ export function StoreProvider({
   usuarioInicial: UsuarioSistema;
 }) {
   const [persistidos, setPersistidos] = useState<Expediente[]>([]);
-  // Los expedientes de ejemplo son material didáctico para el Digitador: le
-  // muestran cómo se ve un expediente completo. El Administrador trabaja solo
-  // con expedientes reales de su dependencia.
+  const [mostrarDemos, setMostrarDemos] = useState(false);
   const expedientes = useMemo(
     () =>
-      usuarioInicial.rol === "Digitador"
+      mostrarDemos && usuarioInicial.rol === "Digitador"
         ? [...persistidos, ...EXPEDIENTES_DEMO.map((e) => ({ ...e, esDemo: true }))]
         : persistidos,
-    [persistidos, usuarioInicial.rol],
+    [mostrarDemos, persistidos, usuarioInicial.rol],
   );
 
   useEffect(() => {
     fetch("/api/expedientes", { credentials: "include", cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error("No fue posible cargar los expedientes.");
+        setMostrarDemos(
+          response.headers.get("X-CIARP-Show-Demo-Expedientes") === "true",
+        );
         return (await response.json()) as Expediente[];
       })
       .then(setPersistidos)

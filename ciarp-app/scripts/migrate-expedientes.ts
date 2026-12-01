@@ -15,7 +15,11 @@
 // defecto de la aplicación).
 
 import { DEPENDENCIA_POR_DEFECTO } from "../lib/auth";
-import { closeMongoDb, getMongoDb } from "../lib/mongodb";
+import {
+  closeMongoDb,
+  getExpedientesCollectionName,
+  getMongoDb,
+} from "../lib/mongodb";
 
 async function main() {
   const aplicar = process.argv.includes("--apply");
@@ -23,7 +27,8 @@ async function main() {
     process.env.CIARP_MIGRATE_DEPENDENCIA ?? DEPENDENCIA_POR_DEFECTO;
 
   const db = await getMongoDb();
-  const collection = db.collection("expedientes");
+  const collectionName = getExpedientesCollectionName();
+  const collection = db.collection(collectionName);
 
   const sinDependencia = await collection.countDocuments({ dependencia: { $exists: false } });
   const sinVersion = await collection.countDocuments({ version: { $exists: false } });
@@ -31,6 +36,7 @@ async function main() {
   const sinPropietario = await collection.countDocuments({ propietarioId: { $exists: false } });
   const total = await collection.countDocuments({});
 
+  console.log(`Colección: ${collectionName}`);
   console.log(`Expedientes totales: ${total}`);
   console.log(`  sin dependencia:  ${sinDependencia}`);
   console.log(`  sin version:      ${sinVersion}`);

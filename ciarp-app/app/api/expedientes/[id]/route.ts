@@ -1,4 +1,4 @@
-import { getMongoDb } from "@/lib/mongodb";
+import { getExpedientesCollectionName, getMongoDb } from "@/lib/mongodb";
 import { getCurrentUser } from "@/lib/server-auth";
 import {
   auditoriaAdministrativa,
@@ -13,12 +13,14 @@ type Params = { params: Promise<{ id: string }> };
 async function owned(request: Request, id: string) {
   const user = await getCurrentUser(request);
   if (!user) return { response: Response.json({ error: "No autenticado" }, { status: 401 }) };
-  const doc = await (await getMongoDb()).collection<StoredExpediente>("expedientes")
+  const collectionName = getExpedientesCollectionName();
+  const doc = await (await getMongoDb())
+    .collection<StoredExpediente>(collectionName)
     .findOne({ id });
   if (!doc || !puedeAcceder(user, doc)) {
     return { response: Response.json({ error: "Expediente no encontrado." }, { status: 404 }) };
   }
-  return { user, doc };
+  return { user, doc, collectionName };
 }
 
 export async function GET(request: Request, { params }: Params) {
@@ -67,7 +69,8 @@ export async function PUT(request: Request, { params }: Params) {
       version: result.doc.version + 1,
       actualizado: new Date().toISOString(),
     };
-    const updated = await (await getMongoDb()).collection<StoredExpediente>("expedientes")
+    const updated = await (await getMongoDb())
+      .collection<StoredExpediente>(result.collectionName)
       .updateOne(
         { id, propietarioId: result.doc.propietarioId, version: result.doc.version },
         { $set: next },

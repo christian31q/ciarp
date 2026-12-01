@@ -119,6 +119,8 @@ beforeAll(async () => {
   // configuración de Better Auth resuelve la conexión a Mongo al evaluarse.
   process.env.MONGODB_URI = server.getUri();
   process.env.MONGODB_DB = "ciarp-test";
+  process.env.MONGODB_EXPEDIENTES_COLLECTION = "expedientes";
+  process.env.CIARP_MOSTRAR_EXPEDIENTES_DEMO = "false";
   process.env.BETTER_AUTH_SECRET = "test-secret-0123456789abcdef0123456789abcdef";
   process.env.BETTER_AUTH_URL = URL_BASE;
   process.env.BETTER_AUTH_ALLOW_SIGN_UP = "true";
@@ -400,6 +402,85 @@ describe("Plan C — matriz de roles sobre expedientes", () => {
     const doc = await db.collection("expedientes").findOne({ id: idB });
     expect(doc?.dependencia).toBe(DEP);
     expect(doc?.propietarioId).not.toBe("otro-usuario");
+  });
+
+  it("selecciona la colección configurada y mantiene contadores independientes", async () => {
+    await crearUsuario("coleccion.cliente@test.co", "Digitador Cliente", "Digitador", DEP);
+    const cookieCliente = (await iniciarSesion("coleccion.cliente@test.co")).cookie;
+    const secuenciaPruebasAntes = await db
+      .collection<{ _id: string; seq: number }>("contadores")
+      .findOne({ _id: "expediente" });
+    process.env.MONGODB_EXPEDIENTES_COLLECTION = "expedientes_cliente";
+    process.env.CIARP_MOSTRAR_EXPEDIENTES_DEMO = "true";
+    const listaClienteVacia = await expedientesGET(
+      peticion("/api/expedientes", { cookie: cookieCliente }),
+    );
+    expect(await listaClienteVacia.json()).toEqual([]);
+    expect(listaClienteVacia.headers.get("X-CIARP-Show-Demo-Expedientes")).toBe(
+      "false",
+    );
+
+    const crearCliente = await expedientesPOST(
+      peticion("/api/expedientes", {
+        method: "POST",
+        cookie: cookieCliente,
+        body: expedienteNuevo(),
+      }),
+    );
+    expect(crearCliente.status).toBe(201);
+    const expedienteCliente = (await crearCliente.json()) as { id: string };
+    expect(
+      await db
+        .collection("expedientes_cliente")
+        .findOne({ id: expedienteCliente.id }),
+    ).not.toBeNull();
+    expect(
+      await db.collection<{ _id: string; seq: number }>("contadores").findOne({
+        _id: "expediente:expedientes_cliente",
+        seq: 1,
+      }),
+    ).not.toBeNull();
+    const listaCliente = await expedientesGET(
+      peticion("/api/expedientes", { cookie: cookieCliente }),
+    );
+    expect(((await listaCliente.json()) as { id: string }[]).map((e) => e.id)).toEqual([
+      expedienteCliente.id,
+    ]);
+
+    process.env.MONGODB_EXPEDIENTES_COLLECTION = "expedientes";
+    process.env.CIARP_MOSTRAR_EXPEDIENTES_DEMO = "false";
+    const listaPorDefecto = await expedientesGET(
+      peticion("/api/expedientes", { cookie: cookieCliente }),
+    );
+    expect(await listaPorDefecto.json()).toEqual([]);
+    const crearPrueba = await expedientesPOST(
+      peticion("/api/expedientes", {
+        method: "POST",
+        cookie: cookieA,
+        body: expedienteNuevo(),
+      }),
+    );
+    expect(crearPrueba.status).toBe(201);
+    const expedientePrueba = (await crearPrueba.json()) as { id: string };
+    const secuenciaPruebasDespues = await db
+      .collection<{ _id: string; seq: number }>("contadores")
+      .findOne({ _id: "expediente" });
+    expect(secuenciaPruebasDespues?.seq).toBe((secuenciaPruebasAntes?.seq ?? 0) + 1);
+    expect(expedientePrueba.id).toMatch(/^VAL-\d{4}-\d{4,}$/);
+    process.env.CIARP_MOSTRAR_EXPEDIENTES_DEMO = "true";
+    const listaConDemos = await expedientesGET(
+      peticion("/api/expedientes", { cookie: cookieA }),
+    );
+    expect(listaConDemos.headers.get("X-CIARP-Show-Demo-Expedientes")).toBe(
+      "true",
+    );
+    process.env.CIARP_MOSTRAR_EXPEDIENTES_DEMO = "false";
+    expect(
+      await expedienteGET(
+        peticion(`/api/expedientes/${expedienteCliente.id}`, { cookie: cookieCliente }),
+        { params: Promise.resolve({ id: expedienteCliente.id }) },
+      ),
+    ).toHaveProperty("status", 404);
   });
 });
 

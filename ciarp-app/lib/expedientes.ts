@@ -1,5 +1,6 @@
 import type { BitacoraEntry, Expediente } from "@/src/lib/store";
 import type { Db, ObjectId } from "mongodb";
+import { DEFAULT_EXPEDIENTES_COLLECTION } from "@/lib/mongodb";
 
 export type StoredExpediente = Expediente & {
   _id?: ObjectId;
@@ -62,11 +63,18 @@ export function generarIdExpediente(secuencia: number): string {
   return `VAL-${anio}-${String(secuencia).padStart(4, "0")}`;
 }
 
-export async function siguienteSecuenciaServidor(db: Db): Promise<number> {
+export async function siguienteSecuenciaServidor(
+  db: Db,
+  collectionName = DEFAULT_EXPEDIENTES_COLLECTION,
+): Promise<number> {
+  const counterId =
+    collectionName === DEFAULT_EXPEDIENTES_COLLECTION
+      ? "expediente"
+      : `expediente:${collectionName}`;
   const counter = await db
     .collection<{ _id: string; seq: number }>("contadores")
     .findOneAndUpdate(
-      { _id: "expediente" },
+      { _id: counterId },
       { $inc: { seq: 1 } },
       { upsert: true, returnDocument: "after" },
     );

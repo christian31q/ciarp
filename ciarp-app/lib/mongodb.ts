@@ -3,6 +3,22 @@ import { MongoClient, type Db } from "mongodb";
 const uri = process.env.MONGODB_URI;
 const dbName = process.env.MONGODB_DB;
 
+export const DEFAULT_EXPEDIENTES_COLLECTION = "expedientes";
+
+export function getExpedientesCollectionName(): string {
+  return (
+    process.env.MONGODB_EXPEDIENTES_COLLECTION?.trim() ||
+    DEFAULT_EXPEDIENTES_COLLECTION
+  );
+}
+
+export function isExpedientesDemoEnabled(): boolean {
+  return (
+    process.env.CIARP_MOSTRAR_EXPEDIENTES_DEMO === "true" &&
+    getExpedientesCollectionName() === DEFAULT_EXPEDIENTES_COLLECTION
+  );
+}
+
 declare global {
   var mongodbClient: MongoClient | undefined;
   var mongodbClientPromise: Promise<MongoClient> | undefined;
