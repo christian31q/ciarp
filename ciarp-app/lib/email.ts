@@ -47,6 +47,14 @@ export async function enviarCorreoReset(correo: CorreoReset): Promise<void> {
   // SMTP institucional: integrar aquí un proveedor (Nodemailer / nodemailer-html).
   // if (process.env.SMTP_HOST) { ... }
 
+  // En producción NO se imprime el token: los logs de Vercel quedan en texto
+  // plano y cualquiera con acceso al proyecto podría reutilizar el enlace.
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "Correo transaccional no configurado: define RESEND_API_KEY (y RESEND_FROM) para enviar el restablecimiento de contraseña.",
+    );
+  }
+
   // Fallback de desarrollo: imprime la URL para poder completar el flujo local.
   console.log(
     `[auth][DEV] Correo de restablecimiento para ${correo.to}: ${correo.resetUrl}`,

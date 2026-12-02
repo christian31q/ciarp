@@ -1,9 +1,16 @@
-import { MongoClient, type Db } from "mongodb";
-
-const uri = process.env.MONGODB_URI;
-const dbName = process.env.MONGODB_DB;
+import { MongoClient, type Db, type MongoClientOptions } from "mongodb";
 
 export const DEFAULT_EXPEDIENTES_COLLECTION = "expedientes";
+
+function getUri(): string | undefined {
+  const uri = process.env.MONGODB_URI?.trim();
+  return uri ? uri : undefined;
+}
+
+function getDbName(): string | undefined {
+  const nombre = process.env.MONGODB_DB?.trim();
+  return nombre ? nombre : undefined;
+}
 
 export function getExpedientesCollectionName(): string {
   return (
@@ -22,15 +29,34 @@ export function isExpedientesDemoEnabled(): boolean {
 declare global {
   var mongodbClient: MongoClient | undefined;
   var mongodbClientPromise: Promise<MongoClient> | undefined;
+  var mongodbClientUri: string | undefined;
 }
 
+// En Vercel (serverless) conviene fallar rápido en lugar de agotar el tiempo de
+// la función esperando a un servidor inalcanzable (por ejemplo, una URI
+// `mongodb://127.0.0.1` copiada por error desde el entorno local).
+const MONGO_CLIENT_OPTIONS: MongoClientOptions = {
+  serverSelectionTimeoutMS: 8_000,
+  connectTimeoutMS: 8_000,
+  socketTimeoutMS: 20_000,
+  maxPoolSize: 10,
+};
+
 function getClient(): MongoClient {
+  const uri = getUri();
+  const dbName = getDbName();
+
   if (!uri || !dbName) {
     throw new Error("MongoDB environment variables are not configured");
   }
 
-  if (!globalThis.mongodbClient) {
-    globalThis.mongodbClient = new MongoClient(uri);
+  // La URI se lee en cada llamada (no al importar el módulo) para que el build
+  // de Next.js no dependa de que la base de datos esté configurada en tiempo de
+  // compilación, y para recrear el cliente si la URI cambia entre pruebas.
+  if (!globalThis.mongodbClient || globalThis.mongodbClientUri !== uri) {
+    globalThis.mongodbClient = new MongoClient(uri, MONGO_CLIENT_OPTIONS);
+    globalThis.mongodbClientUri = uri;
+    globalThis.mongodbClientPromise = undefined;
   }
 
   return globalThis.mongodbClient;
@@ -41,18 +67,28 @@ export async function closeMongoDb(): Promise<void> {
     await globalThis.mongodbClient.close();
     globalThis.mongodbClient = undefined;
     globalThis.mongodbClientPromise = undefined;
+    globalThis.mongodbClientUri = undefined;
   }
 }
 
 export function getMongoDbReference(): Db {
+  const dbName = getDbName();
   return getClient().db(dbName as string);
 }
 
 export async function getMongoDb(): Promise<Db> {
+  // Verifica las variables aquí también para dar un error claro aunque el
+  // cliente ya estuviera cacheado.
+  const dbName = getDbName();
+
+  if (!dbName) {
+    throw new Error("MongoDB environment variables are not configured");
+  }
+
   if (!globalThis.mongodbClientPromise) {
     globalThis.mongodbClientPromise = getClient().connect();
   }
 
   const client = await globalThis.mongodbClientPromise;
-  return client.db(dbName as string);
+  return client.db(dbName);
 }

@@ -38,6 +38,11 @@ Configure estas variables en `.env.local` sin publicar sus valores:
 - `BETTER_AUTH_URL`: URL base de la aplicación (`http://localhost:3000` en local).
 - `BETTER_AUTH_TRUSTED_ORIGINS`: orígenes permitidos, separados por comas
   (`http://localhost:3000,http://127.0.0.1:3000` en local).
+- `BETTER_AUTH_ALLOWED_HOSTS`: hosts aceptados, separados por comas, cuando la
+  aplicación se sirve desde varios dominios (producción + previews de Vercel).
+  Admite comodines (`ciarp-app.vercel.app,ciarp-app-*.vercel.app`). Si se
+  define, el `baseURL` se resuelve por petición usando `BETTER_AUTH_URL` como
+  respaldo.
 - `BETTER_AUTH_ALLOW_SIGN_UP`: `false` para impedir registros abiertos.
 - `NEXT_PUBLIC_APP_URL`: URL pública usada para construir el enlace de
   restablecimiento de contraseña que se envía por correo.
