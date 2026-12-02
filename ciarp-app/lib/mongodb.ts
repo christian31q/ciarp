@@ -86,7 +86,18 @@ export async function getMongoDb(): Promise<Db> {
   }
 
   if (!globalThis.mongodbClientPromise) {
-    globalThis.mongodbClientPromise = getClient().connect();
+    // Si la conexión falla no se conserva la promesa rechazada: en serverless la
+    // instancia se reutiliza y una promesa fallida dejaría toda la función
+    // respondiendo 503 aunque la base ya estuviera disponible. Se descarta el
+    // cliente para que el siguiente intento vuelva a conectar desde cero.
+    globalThis.mongodbClientPromise = getClient().connect().catch((error) => {
+      const client = globalThis.mongodbClient;
+      globalThis.mongodbClientPromise = undefined;
+      globalThis.mongodbClient = undefined;
+      globalThis.mongodbClientUri = undefined;
+      client?.close().catch(() => {});
+      throw error;
+    });
   }
 
   const client = await globalThis.mongodbClientPromise;
