@@ -13,6 +13,10 @@ import {
   type StoreCtx,
   type UsuarioSistema,
 } from "./store";
+import {
+  DEFAULT_CRITERIOS_ESCALAFON,
+  type ConfigCategoriaEscalafon,
+} from "./escalafon";
 
 // Contexto aislado del store. Se mantiene en un módulo dedicado para que
 // editar las utilidades de cálculo en store.tsx no recree el contexto y
@@ -28,6 +32,9 @@ export function StoreProvider({
 }) {
   const [persistidos, setPersistidos] = useState<Expediente[]>([]);
   const [mostrarDemos, setMostrarDemos] = useState(false);
+  const [criteriosEscalafon, setCriteriosEscalafon] = useState<ConfigCategoriaEscalafon[]>(
+    DEFAULT_CRITERIOS_ESCALAFON,
+  );
   const expedientes = useMemo(
     () =>
       mostrarDemos && usuarioInicial.rol === "Digitador"
@@ -47,6 +54,19 @@ export function StoreProvider({
       })
       .then(setPersistidos)
       .catch((error) => console.error("[expedientes] Load failed", error));
+
+    fetch("/api/criterios-escalafon", { credentials: "include", cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return null;
+        const data = (await response.json()) as {
+          criterios?: ConfigCategoriaEscalafon[];
+        };
+        if (Array.isArray(data?.criterios) && data.criterios.length > 0) {
+          setCriteriosEscalafon(data.criterios);
+        }
+        return null;
+      })
+      .catch((error) => console.error("[criterios-escalafon] Load failed", error));
   }, []);
 
   const upsert = useCallback((e: Expediente) => {
@@ -94,9 +114,37 @@ export function StoreProvider({
     return saved;
   }, []);
 
+  const guardarCriteriosEscalafon = useCallback(
+    async (criterios: ConfigCategoriaEscalafon[]): Promise<ConfigCategoriaEscalafon[]> => {
+      const response = await fetch("/api/criterios-escalafon", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ criterios }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        criterios?: ConfigCategoriaEscalafon[];
+        error?: string;
+      } | null;
+      if (!response.ok || !data?.criterios) {
+        throw new Error(data?.error || "No fue posible guardar los criterios de escalafón.");
+      }
+      setCriteriosEscalafon(data.criterios);
+      return data.criterios;
+    },
+    [],
+  );
+
   const value = useMemo(
-    () => ({ usuario: usuarioInicial, expedientes, upsert, guardar }),
-    [usuarioInicial, expedientes, upsert, guardar],
+    () => ({
+      usuario: usuarioInicial,
+      expedientes,
+      criteriosEscalafon,
+      upsert,
+      guardar,
+      guardarCriteriosEscalafon,
+    }),
+    [usuarioInicial, expedientes, criteriosEscalafon, upsert, guardar, guardarCriteriosEscalafon],
   );
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }

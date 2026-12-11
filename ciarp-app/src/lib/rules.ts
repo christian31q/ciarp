@@ -17,21 +17,31 @@ export const PARAMS = {
 };
 
 export type Categoria =
-  | "Instructor Asistente / Profesor Auxiliar"
+  | "Profesor Auxiliar"
   | "Profesor Asistente"
   | "Profesor Asociado"
   | "Profesor Titular";
 
 export const CATEGORIAS: Categoria[] = [
-  "Instructor Asistente / Profesor Auxiliar",
+  "Profesor Auxiliar",
   "Profesor Asistente",
   "Profesor Asociado",
   "Profesor Titular",
 ];
 
+export function normalizarCategoria(cat: string | undefined): Categoria | "" {
+  if (!cat) return "";
+  if (cat === "Instructor Asistente / Profesor Auxiliar") return "Profesor Auxiliar";
+  return CATEGORIAS.includes(cat as Categoria) ? (cat as Categoria) : "";
+}
+
+export function etiquetaCategoria(cat: Categoria | ""): string {
+  return cat || "No asignado";
+}
+
 // Art. correspondiente — puntos de categoría (no acumulativos)
 export const PUNTOS_CATEGORIA: Record<Categoria, number> = {
-  "Instructor Asistente / Profesor Auxiliar": 37,
+  "Profesor Auxiliar": 37,
   "Profesor Asistente": 58,
   "Profesor Asociado": 74,
   "Profesor Titular": 96,
@@ -39,7 +49,7 @@ export const PUNTOS_CATEGORIA: Record<Categoria, number> = {
 
 // Topes de experiencia por categoría (ingreso/reingreso)
 export const TOPE_EXPERIENCIA: Record<Categoria, number> = {
-  "Instructor Asistente / Profesor Auxiliar": 20,
+  "Profesor Auxiliar": 20,
   "Profesor Asistente": 45,
   "Profesor Asociado": 90,
   "Profesor Titular": 120,
@@ -47,14 +57,13 @@ export const TOPE_EXPERIENCIA: Record<Categoria, number> = {
 
 // Topes de productividad académica por categoría
 export const TOPE_PRODUCTIVIDAD: Record<Categoria, number> = {
-  "Instructor Asistente / Profesor Auxiliar": 80,
+  "Profesor Auxiliar": 80,
   "Profesor Asistente": 160,
   "Profesor Asociado": 320,
   "Profesor Titular": 540,
 };
 
-// Determina la categoría automáticamente según nivel máximo de formación y años de experiencia.
-// Lógica orientativa para el prototipo — basada en los criterios del Decreto 1279.
+// Determina la categoría orientativa según nivel máximo de formación y años de experiencia.
 export function calcularCategoriaAutomatica(
   formacion: { nivel: string }[],
   experienciaAnios: number
@@ -66,11 +75,15 @@ export function calcularCategoriaAutomatica(
   if (tieneDoctorado && experienciaAnios >= 8) return "Profesor Titular";
   if (tieneDoctorado) return "Profesor Asociado";
   if (tieneMaestria) return "Profesor Asistente";
-  return "Instructor Asistente / Profesor Auxiliar";
+  return "Profesor Auxiliar";
 }
 
 // --- Formación académica ---
-export type TipoPregrado = "Pregrado general" | "Medicina Humana" | "Composición Musical";
+export type TipoPregrado =
+  | "Pregrado general"
+  | "Pregrado en Ingeniería"
+  | "Medicina Humana"
+  | "Composición Musical";
 export type LugarObtencion = "Colombia" | "Exterior";
 export type AreaClinica = "Medicina Humana" | "Odontología";
 
@@ -115,11 +128,11 @@ export const FORMATION_RULES = {
   // Especialización clínica: 15 pts por AÑO ENTERO completo, máx. 75
   CLINICA_POR_ANIO: 15,
 
-  // Doctorados
+  // Doctorados (solo el primer doctorado puntúa; el segundo y siguientes reciben 0 pts)
   DOCTORADO_CON_MAESTRIA: 80,
   DOCTORADO_SIN_MAESTRIA: 120,
-  SEGUNDO_DOCTORADO: 20, // doctorado adicional
-  MAX_DOCTORADOS_RECONOCIDOS: 2, // solo 2 doctorados participan en el combo
+  SEGUNDO_DOCTORADO: 0,
+  MAX_DOCTORADOS_RECONOCIDOS: 1,
   MAESTRIA_MAS_UN_DOCTORADO_MAX: 120, // regla específica (provisional)
 
   // Topes por jerarquía de grupo superior presente (sin regla más específica)
@@ -341,20 +354,33 @@ export function horasNum(h: string | number | undefined | null): number {
   return isNaN(n) ? 0 : n;
 }
 
+// Etiqueta legible a partir de un total de días reconocidos.
+export function fmtDiasReconocidos(totalDias: number): string {
+  const dias = Math.max(0, Math.round(totalDias));
+  if (dias <= 0) return "0 días";
+  const anios = Math.floor(dias / 365);
+  const restoAnio = dias % 365;
+  const meses = Math.floor(restoAnio / 30);
+  const diasRest = restoAnio % 30;
+  const pl = (n: number, s: string, p: string) => `${n} ${n === 1 ? s : p}`;
+  const partes: string[] = [];
+  if (anios > 0) partes.push(pl(anios, "año", "años"));
+  if (meses > 0) partes.push(pl(meses, "mes", "meses"));
+  if (anios === 0 && diasRest > 0) partes.push(pl(diasRest, "día", "días"));
+  return partes.join(" ") || pl(dias, "día", "días");
+}
+
 // ---------------------------------------------------------------------------
-// MOTOR DE EXPERIENCIA CALIFICADA (por intervalos temporales)
-// - Segmenta el tiempo en tramos delimitados por todas las fechas inicio/fin
-//   (periodos inclusivos).
-// - Tope existente: en cada tramo se reconocen como máximo 40 h/semana.
-// - Simultaneidad: si las experiencias activas superan conjuntamente 40 h, el
-//   tope se aplica de forma PROPORCIONAL a las horas registradas de cada una.
-//   Ninguna experiencia queda excluida ni con reconocimiento cero por el solo
-//   hecho de coincidir con otra, y no hay doble contabilización del periodo.
-// - Los datos registrados nunca se modifican: el motor solo calcula horas y
-//   puntos RECONOCIDOS.
+// MOTOR DE EXPERIENCIA CALIFICADA (por intervalos temporales y precedencia)
+// - Segmenta el tiempo en tramos delimitados por las fechas inicio/fin.
+// - Aplica límites de fecha (no anteriores al grado ni a matrícula de Ingeniería)
+//   sin bloquear el registro en el formulario.
+// - Simultaneidad por precedencia: en cada tramo traslapado se reconoce el 100 %
+//   a la actividad de mayor puntaje anual según el Decreto 1279; las demás
+//   no puntúan en el tramo simultáneo.
 // ---------------------------------------------------------------------------
 export const CRITERIO_SIMULTANEIDAD =
-  "El tope de 40 h/semana se aplica de forma proporcional a las horas registradas de cada experiencia simultánea; ninguna experiencia se excluye del cálculo.";
+  "Cuando existen experiencias simultáneas en un mismo periodo, se reconoce el 100 % del tramo a la actividad de mayor puntaje anual según el Decreto 1279; las simultáneas de menor puntaje no suman en el tramo traslapado.";
 
 export interface ExpIntervalo {
   id?: string;
@@ -364,13 +390,29 @@ export interface ExpIntervalo {
   nivel: NivelExp;
 }
 
+export interface LimiteFechaExp {
+  fechaGrado?: string; // Fecha de grado del pregrado más temprano habilitante
+  fechaHabilitante?: string; // MAX(fechaGrado, fechaMatricula) si es Ingeniería; igual a fechaGrado si no
+  esIngenieria?: boolean;
+}
+
+export type EstadoFechaExperiencia = "valida" | "antes_pregrado" | "antes_matricula";
+
 export interface DetalleExperiencia {
   id: string;
-  anios: number; // años calendario del periodo
-  horasRegistradas: number; // promedio semanal real
-  horasReconocidas: number; // promedio semanal reconocido en el periodo
+  anios: number; // años calendario del periodo certificado
+  duracionCertificada: Duracion;
+  diasCertificados: number;
+  diasReconocidos: number;
+  duracionReconocida: Duracion;
+  aniosReconocidosTC: number; // años equivalentes a tiempo completo (40 h/sem)
+  horasRegistradas: number; // promedio semanal o dedicación registrada
+  horasReconocidas: number; // horas semanales reconocidas ponderadas
   puntos: number; // puntos reconocidos (antes del tope por categoría)
   simultanea: boolean; // coincide con otra experiencia en algún tramo
+  descartadaPorSimultaneidad: boolean;
+  estadoFecha: EstadoFechaExperiencia;
+  notaValidacion?: string;
 }
 
 export interface PeriodoSimultaneo {
@@ -378,31 +420,103 @@ export interface PeriodoSimultaneo {
   fin: string; // inclusivo
   ids: string[];
   horasRegistradas: number; // suma registrada
-  horasReconocidas: number; // suma reconocida (≤ 40)
+  horasReconocidas: number; // suma reconocida (<= 40)
   reconocidasPorId: Record<string, number>;
 }
 
 const isoDeMs = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-export function motorExperiencia(regs: ExpIntervalo[], tope: number) {
-  const items = regs
-    .map((r, i) => ({
-      ...r,
-      id: r.id ?? `exp-${i}`,
-      a: diaUTC(r.inicio),
-      b: diaUTC(r.fin) + MS_DIA, // fin exclusivo
-      // Años calendario del periodo completo: la misma cifra que se muestra
-      // («1 año», «3 años 5 meses»). Cada tramo recibe la parte proporcional
-      // a sus días, de modo que la suma de tramos = años calendario exactos.
-      aniosCal: duracionCalendario(r.inicio, r.fin).decimal,
-    }))
-    .filter((r) => !isNaN(r.a) && !isNaN(r.b) && r.b > r.a && r.horas > 0);
-  const bounds = Array.from(
-    new Set(items.flatMap((r) => [r.a, r.b]))
-  ).sort((a, b) => a - b);
+function duracionDesdeDias(dias: number, aniosDecimal: number): Duracion {
+  if (dias <= 0) return { anios: 0, meses: 0, dias: 0, totalDias: 0, decimal: 0 };
+  const y = Math.floor(dias / 365);
+  const rem = dias % 365;
+  const m = Math.floor(rem / 30);
+  const d = rem % 30;
+  return { anios: y, meses: m, dias: d, totalDias: dias, decimal: aniosDecimal };
+}
 
-  const acc: Record<string, { puntos: number; horasPond: number; simultanea: boolean }> = {};
-  for (const r of items) acc[r.id] = { puntos: 0, horasPond: 0, simultanea: false };
+export function motorExperiencia(regs: ExpIntervalo[], tope: number, limite?: LimiteFechaExp) {
+  const gradoMs = limite?.fechaGrado ? diaUTC(limite.fechaGrado) : NaN;
+  const habMs = limite?.fechaHabilitante ? diaUTC(limite.fechaHabilitante) : gradoMs;
+
+  const baseItems = regs
+    .map((r, idx) => {
+      const a = diaUTC(r.inicio);
+      const b = diaUTC(r.fin) + MS_DIA; // fin exclusivo
+      const durCert = duracionCalendario(r.inicio, r.fin);
+      const validaFechas = !isNaN(a) && !isNaN(b) && b > a && r.horas > 0;
+
+      let estadoFecha: EstadoFechaExperiencia = "valida";
+      let notaValidacion: string | undefined;
+      let effA = a;
+
+      if (validaFechas && !isNaN(gradoMs) && a < gradoMs) {
+        estadoFecha = "antes_pregrado";
+        notaValidacion = "Inicia antes de la fecha de grado del pregrado (no contabilizable en el tramo previo).";
+      }
+      if (
+        validaFechas &&
+        limite?.esIngenieria &&
+        !isNaN(habMs) &&
+        !isNaN(gradoMs) &&
+        habMs > gradoMs &&
+        a < habMs &&
+        b > gradoMs
+      ) {
+        // Si todo o parte cae entre grado y matrícula profesional en Ingeniería,
+        // marcamos rojo cuando no inicia antes del grado (o predomina tramo sin matrícula).
+        if (a >= gradoMs) {
+          estadoFecha = "antes_matricula";
+          notaValidacion = "Anterior a la expedición de la tarjeta/matrícula profesional de Ingeniería (0 pts hasta contar con matrícula).";
+        }
+      }
+
+      if (validaFechas && !isNaN(habMs)) {
+        effA = Math.max(a, habMs);
+      }
+
+      return {
+        ...r,
+        id: r.id ?? `exp-${idx}`,
+        idx,
+        a,
+        b,
+        effA,
+        validaFechas,
+        durCert,
+        aniosCal: durCert.decimal,
+        estadoFecha,
+        notaValidacion,
+      };
+    });
+
+  const efectivos = baseItems.filter((r) => r.validaFechas && r.effA < r.b);
+  const bounds = Array.from(new Set(efectivos.flatMap((r) => [r.effA, r.b]))).sort((x, y) => x - y);
+
+  const acc: Record<
+    string,
+    {
+      puntos: number;
+      horasPond: number;
+      diasRec: number;
+      aniosDecRec: number;
+      aniosTC: number;
+      simultanea: boolean;
+      descartada: boolean;
+    }
+  > = {};
+  for (const r of baseItems) {
+    acc[r.id] = {
+      puntos: 0,
+      horasPond: 0,
+      diasRec: 0,
+      aniosDecRec: 0,
+      aniosTC: 0,
+      simultanea: false,
+      descartada: false,
+    };
+  }
+
   const simultaneos: PeriodoSimultaneo[] = [];
   let hayExceso = false;
 
@@ -410,30 +524,49 @@ export function motorExperiencia(regs: ExpIntervalo[], tope: number) {
     const a = bounds[i];
     const b = bounds[i + 1];
     if (b <= a) continue;
-    const activos = items.filter((r) => r.a <= a && r.b >= b);
+    const activos = efectivos.filter((r) => r.effA <= a && r.b >= b);
     if (activos.length === 0) continue;
 
-    const sumaHoras = activos.reduce((s, r) => s + r.horas, 0);
-    const factor = sumaHoras > HORAS_MAX_SEMANALES ? HORAS_MAX_SEMANALES / sumaHoras : 1;
-    if (activos.length > 1 && sumaHoras > HORAS_MAX_SEMANALES) hayExceso = true;
+    // Precedencia: mayor puntaje/año del Decreto 1279; desempate por horas reconocibles y orden de registro.
+    const ordenados = [...activos].sort((x, y) => {
+      const diffPts = PUNTOS_EXPERIENCIA_ANIO[y.nivel] - PUNTOS_EXPERIENCIA_ANIO[x.nivel];
+      if (diffPts !== 0) return diffPts;
+      const diffHoras = Math.min(y.horas, HORAS_MAX_SEMANALES) - Math.min(x.horas, HORAS_MAX_SEMANALES);
+      if (diffHoras !== 0) return diffHoras;
+      return x.idx - y.idx;
+    });
 
-    const reconocidasPorId: Record<string, number> = {};
-    for (const r of activos) {
-      const asignadas = r.horas * factor;
-      reconocidasPorId[r.id] = asignadas;
-      const fraccion = (b - a) / (r.b - r.a); // parte del periodo de r en este tramo
-      const anios = r.aniosCal * fraccion;
-      acc[r.id].puntos += anios * (asignadas / HORAS_MAX_SEMANALES) * PUNTOS_EXPERIENCIA_ANIO[r.nivel];
-      acc[r.id].horasPond += asignadas * fraccion;
-      if (activos.length > 1) acc[r.id].simultanea = true;
-    }
+    const ganador = ordenados[0];
+    const perdedores = ordenados.slice(1);
+    const diasTramo = Math.round((b - a) / MS_DIA);
+    const aniosTramo =
+      a === ganador.a && b === ganador.b
+        ? ganador.aniosCal
+        : duracionCalendario(isoDeMs(a), isoDeMs(b - MS_DIA)).decimal;
+    const fraccionCert = ganador.b > ganador.a ? (b - a) / (ganador.b - ganador.a) : 0;
+    const asignadas = Math.min(ganador.horas, HORAS_MAX_SEMANALES);
+    const factorDed = asignadas / HORAS_MAX_SEMANALES;
+
+    acc[ganador.id].puntos += aniosTramo * factorDed * PUNTOS_EXPERIENCIA_ANIO[ganador.nivel];
+    acc[ganador.id].horasPond += asignadas * fraccionCert;
+    acc[ganador.id].diasRec += diasTramo;
+    acc[ganador.id].aniosDecRec += aniosTramo;
+    acc[ganador.id].aniosTC += aniosTramo * factorDed;
 
     if (activos.length > 1) {
+      acc[ganador.id].simultanea = true;
+      for (const p of perdedores) {
+        acc[p.id].simultanea = true;
+        acc[p.id].descartada = true;
+      }
+      const sumaHoras = activos.reduce((s, r) => s + r.horas, 0);
+      if (sumaHoras > HORAS_MAX_SEMANALES) hayExceso = true;
+      const reconocidasPorId: Record<string, number> = { [ganador.id]: r2(asignadas) };
+      for (const p of perdedores) reconocidasPorId[p.id] = 0;
+
       const ids = activos.map((r) => r.id).sort();
       const ult = simultaneos[simultaneos.length - 1];
-      const reconocidas = Math.min(sumaHoras, HORAS_MAX_SEMANALES);
-      // Fusiona tramos contiguos con el mismo conjunto de experiencias.
-      if (ult && ult.ids.join() === ids.join() && diaUTC(ult.fin) + MS_DIA === a && ult.horasRegistradas === sumaHoras) {
+      if (ult && ult.ids.join() === ids.join() && diaUTC(ult.fin) + MS_DIA === a && ult.horasRegistradas === r2(sumaHoras)) {
         ult.fin = isoDeMs(b - MS_DIA);
       } else {
         simultaneos.push({
@@ -441,37 +574,51 @@ export function motorExperiencia(regs: ExpIntervalo[], tope: number) {
           fin: isoDeMs(b - MS_DIA),
           ids,
           horasRegistradas: r2(sumaHoras),
-          horasReconocidas: r2(reconocidas),
-          reconocidasPorId: Object.fromEntries(Object.entries(reconocidasPorId).map(([k, v]) => [k, r2(v)])),
+          horasReconocidas: r2(asignadas),
+          reconocidasPorId,
         });
       }
     }
   }
 
-  const detalle: DetalleExperiencia[] = items.map((r) => {
-    return {
-      id: r.id,
-      anios: r2(r.aniosCal),
-      horasRegistradas: r2(r.horas),
-      horasReconocidas: r2(acc[r.id].horasPond),
-      puntos: r2(acc[r.id].puntos),
-      simultanea: acc[r.id].simultanea,
-    };
-  });
+  const detalle: DetalleExperiencia[] = baseItems
+    .filter((r) => r.validaFechas)
+    .map((r) => {
+      const a = acc[r.id];
+      const durRec =
+        a.diasRec === r.durCert.totalDias
+          ? r.durCert
+          : duracionDesdeDias(a.diasRec, a.aniosDecRec);
+      return {
+        id: r.id,
+        anios: r2(r.aniosCal),
+        duracionCertificada: r.durCert,
+        diasCertificados: r.durCert.totalDias,
+        diasReconocidos: a.diasRec,
+        duracionReconocida: durRec,
+        aniosReconocidosTC: r2(a.aniosTC),
+        horasRegistradas: r2(r.horas),
+        horasReconocidas: r2(a.horasPond),
+        puntos: r2(a.puntos),
+        simultanea: a.simultanea,
+        descartadaPorSimultaneidad: a.descartada,
+        estadoFecha: r.estadoFecha,
+        notaValidacion: r.notaValidacion,
+      };
+    });
 
   let total = detalle.reduce((s, d) => s + acc[d.id].puntos, 0);
   total = r2(total);
   return { valor: Math.min(total, tope), sinTope: total, tope, hayExceso, detalle, simultaneos };
 }
 
-export function puntajeExperienciaIntervalos(regs: ExpIntervalo[], tope: number) {
-  return motorExperiencia(regs, tope);
+export function puntajeExperienciaIntervalos(regs: ExpIntervalo[], tope: number, limite?: LimiteFechaExp) {
+  return motorExperiencia(regs, tope, limite);
 }
 
-// Detecta si un conjunto de experiencias supera conjuntamente 40 h/semana
-// en algún periodo coincidente.
+// Detecta si un conjunto de experiencias coincide temporalmente en algún tramo.
 export function excesoDedicacionSimultanea(regs: ExpIntervalo[]): boolean {
-  return motorExperiencia(regs, Infinity).hayExceso;
+  return motorExperiencia(regs, Infinity).simultaneos.length > 0;
 }
 
 // Lista de países (dropdown). Colombia primero; resto alfabético.
