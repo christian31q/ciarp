@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { FileText, GraduationCap, History, Landmark, Pencil, RotateCcw } from "lucide-react";
 import { Button, Card, EmptyState, Modal, SearchInput, StatusBadge } from "../components/ui";
 import { enSegundaValoracion, fmtFecha, resumenPuntaje, useStore, type Expediente } from "../lib/store";
+import { etiquetaCategoria } from "../lib/rules";
 import { descargarDocumento } from "../lib/pdf";
 
 // ---------------------------------------------------------------------------
@@ -19,7 +20,7 @@ export function Exportar({
   onSegundaValoracion?: (id: string) => void;
   onContinuar?: (id: string) => void;
 }) {
-  const { expedientes } = useStore();
+  const { expedientes, criteriosEscalafon } = useStore();
   const [q, setQ] = useState("");
   const [pagina, setPagina] = useState(1);
   const [pendingDevolver, setPendingDevolver] = useState<Expediente | null>(null);
@@ -91,7 +92,7 @@ export function Exportar({
               </thead>
               <tbody>
                 {visibles.map((e) => {
-                  const res = resumenPuntaje(e);
+                  const res = resumenPuntaje(e, criteriosEscalafon);
                   return (
                     <tr key={e.id} className="h-14 border-b border-border-soft last:border-0 hover:bg-bg/50">
                       <td className="px-4 py-3 font-medium text-text-primary">{e.docente.nombre || "—"}</td>
@@ -111,14 +112,14 @@ export function Exportar({
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
                         <span className="block font-semibold text-navy">{res.total.toFixed(2)} pts</span>
-                        <span className="block text-[11px] text-text-secondary">{res.categoriaCalculada}</span>
+                        <span className="block text-[11px] text-text-secondary">{etiquetaCategoria(res.categoriaCalculada)}</span>
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-col items-end gap-1.5">
-                          <Button variant="outline" className="w-full justify-start gap-1.5 px-3 py-1.5 text-[13px]" onClick={() => descargarDocumento(e, "th")}>
+                          <Button variant="outline" className="w-full justify-start gap-1.5 px-3 py-1.5 text-[13px]" onClick={() => descargarDocumento(e, "th", criteriosEscalafon)}>
                             <Landmark className="size-[15px]" /> Descargar expediente para Talento Humano
                           </Button>
-                          <Button variant="outline" className="w-full justify-start gap-1.5 px-3 py-1.5 text-[13px]" onClick={() => descargarDocumento(e, "profesor")}>
+                          <Button variant="outline" className="w-full justify-start gap-1.5 px-3 py-1.5 text-[13px]" onClick={() => descargarDocumento(e, "profesor", criteriosEscalafon)}>
                             <GraduationCap className="size-[15px]" /> Descargar valoración para el profesor
                           </Button>
                           <div className="flex flex-wrap justify-end gap-1">
@@ -180,7 +181,7 @@ export function Exportar({
       <Modal open={!!pendingSegunda} onClose={() => setPendingSegunda(null)} title="Iniciar segunda valoración">
         <div className="flex flex-col gap-2 text-[14px] text-text-primary">
           <p>
-            Se guardará en el histórico el resultado actual de <strong>{pendingSegunda?.docente.nombre}</strong> ({pendingSegunda ? resumenPuntaje(pendingSegunda).total.toFixed(2) : ""} pts) y se abrirá la valoración {(pendingSegunda?.numeroValoracion ?? 1) + 1}.
+            Se guardará en el histórico el resultado actual de <strong>{pendingSegunda?.docente.nombre}</strong> ({pendingSegunda ? resumenPuntaje(pendingSegunda, criteriosEscalafon).total.toFixed(2) : ""} pts) y se abrirá la valoración {(pendingSegunda?.numeroValoracion ?? 1) + 1}.
           </p>
           <p className="text-[13px] text-text-secondary">
             Los registros del primer envío no se sobrescriben: podrás añadir certificados nuevos, reemplazarlos por certificados corregidos o marcarlos como «No tenido en cuenta».

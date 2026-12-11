@@ -9,9 +9,16 @@ import {
   CRITERIO_SIMULTANEIDAD,
   HORAS_MAX_SEMANALES,
   duracionCalendario,
+  etiquetaCategoria,
+  fmtDiasReconocidos,
   fmtDuracion,
+  hoyLocalISO,
   horasNum,
 } from "./rules"
+import {
+  DEFAULT_CRITERIOS_ESCALAFON,
+  type ConfigCategoriaEscalafon,
+} from "./escalafon"
 import {
   descFormacion,
   enSegundaValoracion,
@@ -70,8 +77,9 @@ function filaCls(r: TrazaRevision, mostrar: boolean): string {
 export function generarHTMLExpediente(
   exp: Expediente,
   variante: VariantePDF,
+  criterios: ConfigCategoriaEscalafon[] = DEFAULT_CRITERIOS_ESCALAFON,
 ): string {
-  const r = resumenPuntaje(exp)
+  const r = resumenPuntaje(exp, criterios)
   const d = exp.docente
   const esTH = variante === "th"
   const segunda = enSegundaValoracion(exp)
@@ -79,9 +87,7 @@ export function generarHTMLExpediente(
   const porIdForm = new Map(fd.desglose.map((x) => [x.id, x]))
   const porIdExp = new Map(r.experiencia.detalle.map((x) => [x.id, x]))
   const tm = tieneMaestriaReconocida(exp.formacion)
-  const nombreExp = new Map(
-    exp.experiencia.map((e) => [e.id, `${e.cargo} · ${e.entidad}`]),
-  )
+  const hoyTexto = fmtFecha(hoyLocalISO())
 
   // ---- Formación ----
   const filaFormacion = exp.formacion
@@ -123,27 +129,22 @@ export function generarHTMLExpediente(
       const fin = finEfectivo(e)
       const dur = fmtDuracion(duracionCalendario(e.inicio, fin))
       const det = porIdExp.get(e.id)
-      const hReg = horasNum(e.horas)
-      const hRec = det ? det.horasReconocidas : 0
-      const horas = `${hReg.toFixed(2)} h/sem registradas${
-        e.horasTotales
-          ? `<br/><span class="muted">${esc(e.horasTotales)} h totales certificadas</span>`
-          : ""
-      }${
-        det
-          ? `<br/><span class="muted">${hRec.toFixed(2)} h/sem reconocidas${
-              det.simultanea ? " · simultánea" : ""
-            }</span>`
-          : ""
-      }`
+      const hReg = e.dedicacion === "Tiempo completo" ? 40 : e.dedicacion === "Medio tiempo" ? 20 : horasNum(e.horas)
+      const notas = [
+        det?.notaValidacion ? esc(det.notaValidacion) : "",
+        det?.descartadaPorSimultaneidad ? "Traslapada con experiencia de mayor puntaje (descontada en simultaneidad)" : "",
+      ].filter(Boolean).join(" · ")
       return `<tr${filaCls(e, segunda)}>
-        <td><strong>${esc(e.entidad)}</strong><br/><span class="muted">Cargo: ${esc(e.cargo)}</span><br/><span class="muted">${esc(e.nivel)} · ${esc(e.dedicacion)}</span>${
-          segunda ? `<br/>${envioCell(e, true)}` : ""
-        }</td>
+        <td><strong>${esc(e.entidad)}</strong><br/><span class="muted">${esc(e.nivel)} · ${esc(e.dedicacion)} (${hReg} h/sem)</span>${
+          notas ? `<br/><span class="muted">${notas}</span>` : ""
+        }${segunda ? `<br/>${envioCell(e, true)}` : ""}</td>
         <td>${fmtFecha(e.inicio)} – ${
-          e.actualmente ? "Actualidad" : fmtFecha(e.fin)
-        }<br/><span class="muted">${dur}</span></td>
-        <td>${horas}</td>
+          e.actualmente ? `Actualidad (${hoyTexto})` : fmtFecha(e.fin)
+        }</td>
+        <td>${det ? esc(fmtDuracion(det.duracionCertificada)) : esc(dur)}${
+          det ? `<br/><span class="muted">${det.anios.toFixed(2)} años</span>` : ""
+        }</td>
+        <td>${det ? `${esc(fmtDiasReconocidos(det.diasReconocidos))}<br/><span class="muted">${det.aniosReconocidosTC.toFixed(2)} años equiv. TC</span>` : "<span class='muted'>—</span>"}</td>
         <td class="num">${
           det
             ? `<strong>${det.puntos.toFixed(2)}</strong>`
@@ -153,23 +154,17 @@ export function generarHTMLExpediente(
     })
     .join("")
 
-  const simult = r.experiencia.simultaneos
-    .map(
-      (s) =>
-        `<li>${fmtFecha(s.inicio)} – ${fmtFecha(s.fin)}: ${s.ids.map((id) => `${esc(nombreExp.get(id) ?? id)} (${(s.reconocidasPorId[id] ?? 0).toFixed(2)} h reconocidas)`).join("; ")}. Registradas conjuntamente: ${s.horasRegistradas.toFixed(2)} h/sem · Reconocidas: ${s.horasReconocidas.toFixed(2)} h/sem.</li>`,
-    )
-    .join("")
-
   // ---- Productividad ----
   const filaProd = exp.productividad
     .map((p) => {
       const pts = puntajeProducto(p)
       const pend = p.requierePares && p.conceptoPares !== "Registrado"
+      const doiTxt = p.doi || p.issnSecundario
       const issn =
         p.tipo === "Artículo"
           ? `ISSN: ${esc(p.issn || "—")}${
-              p.issnSecundario
-                ? `<br/>ISSN secundario: ${esc(p.issnSecundario)}`
+              doiTxt
+                ? `<br/>DOI: ${esc(doiTxt)}`
                 : ""
             }`
           : "—"
@@ -205,7 +200,7 @@ export function generarHTMLExpediente(
       "Experiencia",
       exp.experiencia.map((e) => ({
         obs: e.observacion,
-        ref: `${e.cargo} · ${e.entidad}`,
+        ref: `${e.nivel} · ${e.entidad}`,
       })),
     ) +
     obsItems(
@@ -234,7 +229,7 @@ export function generarHTMLExpediente(
       ? `<h2>Histórico de valoraciones</h2>
   <table><colgroup><col style="width:24%"/><col style="width:26%"/><col/><col/><col/><col/></colgroup>
     <thead><tr><th>Valoración</th><th>Categoría</th><th class="num">Formación</th><th class="num">Experiencia</th><th class="num">Productividad</th><th class="num">Total</th></tr></thead>
-    <tbody>${hist}<tr class="total-row"><td>Valoración ${exp.numeroValoracion ?? 2} (actual)</td><td>${esc(r.categoriaCalculada)}</td><td class="num">${r.formacion.toFixed(2)}</td><td class="num">${r.experiencia.valor.toFixed(2)}</td><td class="num">${r.productividad.valor.toFixed(2)}</td><td class="num">${r.total.toFixed(2)}</td></tr></tbody>
+    <tbody>${hist}<tr class="total-row"><td>Valoración ${exp.numeroValoracion ?? 2} (actual)</td><td>${esc(etiquetaCategoria(r.categoriaCalculada))}</td><td class="num">${r.formacion.toFixed(2)}</td><td class="num">${r.experiencia.valor.toFixed(2)}</td><td class="num">${r.productividad.valor.toFixed(2)}</td><td class="num">${r.total.toFixed(2)}</td></tr></tbody>
   </table>`
       : ""
 
@@ -338,7 +333,7 @@ export function generarHTMLExpediente(
 
   <h2>Resultado de la valoración</h2>
   <div class="cat">
-    <div class="box"><div class="label">Categoría docente calculada</div><div class="value">${esc(r.categoriaCalculada)}</div><div class="label" style="margin-top:4px">${r.categoria} puntos asociados a la categoría</div></div>
+    <div class="box"><div class="label">Categoría docente calculada</div><div class="value">${esc(etiquetaCategoria(r.categoriaCalculada))}</div><div class="label" style="margin-top:4px">${r.categoria} puntos asociados a la categoría</div></div>
     <div class="box alt"><div class="label">Puntaje total</div><div class="value">${r.total.toFixed(2)} pts</div></div>
   </div>
   <table>
@@ -346,7 +341,7 @@ export function generarHTMLExpediente(
     <thead><tr><th>Componente</th><th class="num">Puntos reconocidos</th></tr></thead>
     <tbody>
       <tr><td>Formación académica</td><td class="num">${r.formacion.toFixed(2)}</td></tr>
-      <tr><td>Categoría docente (${esc(r.categoriaCalculada)})</td><td class="num">${r.categoria.toFixed(2)}</td></tr>
+      <tr><td>Categoría docente (${esc(etiquetaCategoria(r.categoriaCalculada))})</td><td class="num">${r.categoria.toFixed(2)}</td></tr>
       <tr><td>Experiencia calificada${
         r.experiencia.sinTope > r.experiencia.valor
           ? ` <span class="muted">(tope ${r.experiencia.tope} aplicado; calculado ${r.experiencia.sinTope.toFixed(2)})</span>`
@@ -377,15 +372,11 @@ export function generarHTMLExpediente(
   ${
     exp.experiencia.length
       ? `<h2>Experiencia calificada</h2>
-  <table><colgroup><col style="width:38%"/><col style="width:22%"/><col style="width:27%"/><col style="width:13%"/></colgroup>
-    <thead><tr><th>Entidad / cargo / actividad</th><th>Periodo y duración</th><th>Horas</th><th class="num">Puntos</th></tr></thead>
+  <table><colgroup><col style="width:32%"/><col style="width:22%"/><col style="width:17%"/><col style="width:17%"/><col style="width:12%"/></colgroup>
+    <thead><tr><th>Entidad / actividad</th><th>Periodo</th><th>Tiempo certificado</th><th>Tiempo reconocido</th><th class="num">Puntos</th></tr></thead>
     <tbody>${filaExp}</tbody>
   </table>
-  ${
-    simult
-      ? `<h3>Periodos con simultaneidad detectada</h3><ul class="sim">${simult}</ul><p class="note">${esc(CRITERIO_SIMULTANEIDAD)}</p>`
-      : ""
-  }`
+  <p class="note">${esc(CRITERIO_SIMULTANEIDAD)}</p>`
       : ""
   }
 
@@ -393,7 +384,7 @@ export function generarHTMLExpediente(
     exp.productividad.length
       ? `<h2>Productividad académica</h2>
   <table><colgroup><col style="width:50%"/><col style="width:26%"/><col style="width:10%"/><col style="width:14%"/></colgroup>
-    <thead><tr><th>Producto</th><th>ISSN</th><th class="num">Autores</th><th class="num">Puntos</th></tr></thead>
+    <thead><tr><th>Producto</th><th>ISSN / DOI</th><th class="num">Autores</th><th class="num">Puntos</th></tr></thead>
     <tbody>${filaProd}</tbody>
   </table>`
       : ""
@@ -415,8 +406,12 @@ export function generarHTMLExpediente(
 }
 
 // Imprime/guarda como PDF sin salir de la vista (iframe oculto).
-export function descargarDocumento(exp: Expediente, variante: VariantePDF) {
-  const html = generarHTMLExpediente(exp, variante)
+export function descargarDocumento(
+  exp: Expediente,
+  variante: VariantePDF,
+  criterios: ConfigCategoriaEscalafon[] = DEFAULT_CRITERIOS_ESCALAFON,
+) {
+  const html = generarHTMLExpediente(exp, variante, criterios)
   const iframe = document.createElement("iframe")
   Object.assign(iframe.style, {
     position: "fixed",

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { AppShell, type Route } from "./components/Layout";
 import { StoreProvider, nuevoExpediente, resumenPuntaje, snapshotValoracion, useStore, type Expediente, type UsuarioSistema, nowStr } from "./lib/store";
+import { etiquetaCategoria } from "./lib/rules";
+import { type ConfigCategoriaEscalafon } from "./lib/escalafon";
 import { Login } from "./views/Login";
 import { Inicio } from "./views/Inicio";
 import { Wizard } from "./views/wizard/Wizard";
@@ -18,13 +20,13 @@ const TITULOS: Record<Route, string> = {
   ayuda: "Ayuda",
 };
 
-function resumenPuntajeTxt(e: Expediente): string {
-  const r = resumenPuntaje(e);
-  return `${r.total.toFixed(2)} pts · ${r.categoriaCalculada}`;
+function resumenPuntajeTxt(e: Expediente, criterios: ConfigCategoriaEscalafon[]): string {
+  const r = resumenPuntaje(e, criterios);
+  return `${r.total.toFixed(2)} pts · ${etiquetaCategoria(r.categoriaCalculada)}`;
 }
 
 function Aplicacion({ onLogout }: { onLogout: () => void }) {
-  const { expedientes, usuario, guardar } = useStore();
+  const { expedientes, usuario, guardar, criteriosEscalafon } = useStore();
   const esDigitador = usuario.rol === "Digitador";
   const [route, setRoute] = useState<Route>("inicio");
   const [wizardExp, setWizardExp] = useState<Expediente | null>(null);
@@ -111,7 +113,7 @@ function Aplicacion({ onLogout }: { onLogout: () => void }) {
       ...e,
       estado: "En proceso",
       numeroValoracion: numero,
-      historial: [...(e.historial ?? []), snapshotValoracion(e, usuario.nombre)],
+      historial: [...(e.historial ?? []), snapshotValoracion(e, usuario.nombre, criteriosEscalafon)],
       bitacora: [
         ...e.bitacora,
         {
@@ -120,7 +122,7 @@ function Aplicacion({ onLogout }: { onLogout: () => void }) {
           fecha: nowStr(),
           accion: `Inicio de la valoración ${numero}`,
           elemento: "Expediente",
-          detalle: `Resultado anterior conservado en el histórico: ${resumenPuntajeTxt(e)}.`,
+          detalle: `Resultado anterior conservado en el histórico: ${resumenPuntajeTxt(e, criteriosEscalafon)}.`,
         },
       ],
     };

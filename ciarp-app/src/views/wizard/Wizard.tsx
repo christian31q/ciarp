@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -7,6 +7,7 @@ import {
   History,
   Home,
   Plus,
+  XCircle,
 } from "lucide-react";
 import {
   Button,
@@ -27,24 +28,22 @@ import {
   PAISES,
   PARAMS,
   PUNTOS_EXPERIENCIA_ANIO,
-  aniosEntre,
   duracionCalendario,
+  etiquetaCategoria,
   excesoDedicacionSimultanea,
   fechasInconsistentes,
+  fmtDiasReconocidos,
   fmtDuracion,
   hoyLocalISO,
   horasNum,
-  semanasEntre,
 } from "../../lib/rules";
 import {
   descFormacion,
   enSegundaValoracion,
   esVigente,
-  experienciasIncompatibles,
   fechaMinimaExperiencia,
   finEfectivo,
   fmtFecha,
-  mensajeFechaMinima,
   motorFormacion,
   nowStr,
   pendienteConvalidacion,
@@ -60,12 +59,12 @@ import {
   type EstadoRevision,
   type Expediente,
   type Experiencia,
-  type FechaMinimaExp,
   type Formacion,
   type Producto,
   type SubtotalGrupo,
   type TrazaRevision,
 } from "../../lib/store";
+import { type ConfigCategoriaEscalafon } from "../../lib/escalafon";
 
 type BitFn = (accion: string, elemento: string, detalle?: string) => void;
 type SetFn = (fn: (e: Expediente) => Expediente) => void;
@@ -159,15 +158,22 @@ const FACULTADES = [
   "Facultad de Educación",
   "Facultad de Estudios a Distancia",
 ];
-const SEDES = ["Sede Calle 100", "Sede Cajicá"] as const;
-const DEDICACIONES = ["Tiempo completo", "Medio tiempo", "Horas semanales"] as const;
+const SEDES = ["Sede Calle 100", "Sede Cajicá", "Sede Medicina"] as const;
+const DEDICACIONES = ["Tiempo completo", "Medio tiempo"] as const;
 
 // =====================================================================
 // Panel de puntaje en tiempo real
 // =====================================================================
 
-function PanelPuntaje({ exp }: { exp: Expediente }) {
-  const r = resumenPuntaje(exp);
+function PanelPuntaje({
+  exp,
+  criterios,
+}: {
+  exp: Expediente;
+  criterios: ConfigCategoriaEscalafon[];
+}) {
+  const r = resumenPuntaje(exp, criterios);
+  const pregrados = exp.formacion.filter((f) => f.nivel === "Pregrado" && esVigente(f));
   const filas = [
     { label: "Formación", valor: r.formacion },
     { label: "Categoría", valor: r.categoria },
@@ -176,12 +182,33 @@ function PanelPuntaje({ exp }: { exp: Expediente }) {
   ];
   return (
     <Card className="overflow-hidden">
-      <div className="flex items-center justify-between border-b border-border-soft bg-navy/5 px-4 py-2.5">
-        <div>
+      <div className="flex items-center justify-between gap-4 border-b border-border-soft bg-navy/5 px-4 py-2.5">
+        <div className="min-w-0">
           <p className="text-[12px] font-semibold uppercase tracking-wide text-navy">Puntaje acumulado</p>
-          <p className="text-[11px] text-text-secondary">Categoría: <span className="font-medium text-navy">{r.categoriaCalculada}</span></p>
+          <p className="text-[12px] text-text-secondary">
+            Categoría:{" "}
+            <span className="font-semibold text-navy">{etiquetaCategoria(r.categoriaCalculada)}</span>
+          </p>
+          {pregrados.length > 0 && (
+            <div className="mt-1 flex flex-col gap-0.5">
+              {pregrados.map((p) => (
+                <p key={p.id} className="truncate text-[11px] text-text-secondary">
+                  Pregrado: <span className="font-medium text-text-primary">{p.titulo || "Sin título"}</span> · Grado:{" "}
+                  <span className="tabular-nums font-medium">{fmtFecha(p.fechaGrado)}</span>
+                  {requiereMatricula(p) && (
+                    <>
+                      {" · "}Matrícula profesional:{" "}
+                      <span className={`tabular-nums font-medium ${!p.fechaMatriculaProfesional ? "text-error" : ""}`}>
+                        {p.fechaMatriculaProfesional ? fmtFecha(p.fechaMatriculaProfesional) : "Pendiente"}
+                      </span>
+                    </>
+                  )}
+                </p>
+              ))}
+            </div>
+          )}
         </div>
-        <p className="text-[20px] font-bold tabular-nums text-navy">{r.total.toFixed(2)} pts</p>
+        <p className="shrink-0 text-[20px] font-bold tabular-nums text-navy">{r.total.toFixed(2)} pts</p>
       </div>
       <div className="flex flex-wrap gap-x-6 gap-y-1 px-4 py-3">
         {filas.map((f) => (
@@ -299,23 +326,24 @@ function PasoDatos({
             </div>
           </Field>
           <Field label="Dedicación" required error={errores.dedicacion}>
-            <Select value={d.dedicacion} error={!!errores.dedicacion} onChange={(e) => upd("dedicacion", e.target.value)}>
+            <Select
+              value={d.dedicacion === "Horas semanales" ? "" : d.dedicacion}
+              error={!!errores.dedicacion}
+              onChange={(e) =>
+                set((x) => ({
+                  ...x,
+                  docente: {
+                    ...x.docente,
+                    dedicacion: e.target.value as Expediente["docente"]["dedicacion"],
+                    horasDedicacion: undefined,
+                  },
+                }))
+              }
+            >
               <option value="">Seleccionar dedicación…</option>
               {DEDICACIONES.map((f) => <option key={f}>{f}</option>)}
             </Select>
           </Field>
-          {d.dedicacion === "Horas semanales" && (
-            <Field label="Horas semanales de dedicación" required error={errores.horasDedicacion}>
-              <Input
-                type="number"
-                min={1}
-                value={d.horasDedicacion ?? ""}
-                error={!!errores.horasDedicacion}
-                onChange={(e) => upd("horasDedicacion", e.target.value)}
-                placeholder="Ej. 24"
-              />
-            </Field>
-          )}
         </div>
       </section>
 
@@ -345,7 +373,12 @@ function hoyISO(): string {
   return hoyLocalISO();
 }
 
-const PREGRADO_TIPOS = ["Pregrado general", "Medicina Humana", "Composición Musical"] as const;
+const PREGRADO_TIPOS = [
+  "Pregrado general",
+  "Pregrado en Ingeniería",
+  "Medicina Humana",
+  "Composición Musical",
+] as const;
 
 function FormFormacion({
   onAdd,
@@ -406,10 +439,9 @@ function FormFormacion({
     if (!f.lugar) e.lugar = "Requerido.";
     if (esExterior && !f.pais) e.pais = "Selecciona el país donde fue obtenido el título.";
     if (esExterior && !f.convalidado) e.convalidado = "Indica si el título está convalidado.";
-    // Regla de Ingeniería: depende del título registrado, nunca de la facultad.
     if (exigeMatricula) {
       const m = f.fechaMatriculaProfesional;
-      if (!m) e.fechaMatriculaProfesional = "Registra la fecha de matrícula profesional (requerida para títulos de Ingeniería).";
+      if (!m) e.fechaMatriculaProfesional = "Registra la fecha de expedición de la tarjeta/matrícula profesional.";
       else if (m > hoyISO()) e.fechaMatriculaProfesional = "La fecha de matrícula profesional no puede ser posterior a la fecha actual.";
       else if (f.fechaGrado && m < f.fechaGrado)
         e.fechaMatriculaProfesional = `La matrícula profesional no puede ser anterior a la fecha de grado (${fmtFecha(f.fechaGrado)}).`;
@@ -420,7 +452,7 @@ function FormFormacion({
   };
 
   return (
-    <Card className="p-5">
+    <div className="flex flex-col">
       {esCorreccion && <CorreccionAviso />}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Field label="Nivel de formación" required error={err.nivel}>
@@ -529,10 +561,10 @@ function FormFormacion({
 
         {exigeMatricula && (
           <Field
-            label="Fecha de matrícula profesional"
+            label="Fecha de expedición de la tarjeta/matrícula profesional"
             required
             error={err.fechaMatriculaProfesional}
-            hint="Se exige porque el título registrado corresponde a Ingeniería. La experiencia profesional se cuenta desde la fecha más reciente entre el grado y la matrícula."
+            hint="Requerida para Pregrado en Ingeniería. La experiencia profesional anterior a esta fecha no suma puntaje."
           >
             <Input
               type="date"
@@ -615,7 +647,7 @@ function FormFormacion({
         <Button variant="tertiary" onClick={onCancel}>Cancelar</Button>
         <Button variant="secondary" onClick={guardar}>{esCorreccion ? "Añadir registro corregido" : editing ? "Guardar cambios" : "Añadir registro"}</Button>
       </div>
-    </Card>
+    </div>
   );
 }
 
@@ -790,8 +822,6 @@ function PasoFormacion({ exp, set, bit, onPendingChange }: { exp: Expediente; se
   // Maestría reconocida detectada automáticamente desde los registros añadidos.
   const tieneMaestria = tieneMaestriaReconocida(exp.formacion);
   const col = useColeccion<Formacion>(exp, set, bit, "formacion", "Formación", (f) => `${f.nivel}: ${f.titulo} — ${f.institucion} (${fmtFecha(f.fechaGrado)})`);
-  const incompatibles = experienciasIncompatibles(exp);
-  const minExp = fechaMinimaExperiencia(exp.formacion);
 
   const upsert = (f: Formacion) => {
     col.guardar(f);
@@ -800,17 +830,17 @@ function PasoFormacion({ exp, set, bit, onPendingChange }: { exp: Expediente; se
     onPendingChange(false);
   };
 
+  const cerrarForm = () => {
+    onPendingChange(false);
+    setForm(false);
+    setEditing(null);
+  };
+
   return (
     <div className="flex flex-col gap-4">
       <InlineAlert tone="info">
-        Registre pregrado y posgrados. Solo el pregrado con relación directa se contabiliza; los posgrados aplican reglas de acumulación y topes del Decreto 1279.
+        Registre pregrado y posgrados. Los títulos se evalúan en orden cronológico aplicando combinaciones y topes del Decreto 1279.
       </InlineAlert>
-
-      {incompatibles.length > 0 && minExp && (
-        <InlineAlert tone="error">
-          {mensajeFechaMinima(minExp)} Hay {incompatibles.length} experiencia(s) registrada(s) que inician antes de esa fecha. Corrígelas en el paso «Experiencia calificada» antes de finalizar.
-        </InlineAlert>
-      )}
 
       {exp.formacion.length > 0 && (
         <ListaFormacion
@@ -829,7 +859,22 @@ function PasoFormacion({ exp, set, bit, onPendingChange }: { exp: Expediente; se
         />
       )}
 
-      {form ? (
+      <Button variant="outline" onClick={() => { setEditing(null); setForm(true); }} className="self-start">
+        <Plus className="size-[18px]" /> Añadir formación
+      </Button>
+
+      <Modal
+        open={form}
+        wide
+        onClose={cerrarForm}
+        title={
+          editing?.reemplazaA && !exp.formacion.some((x) => x.id === editing.id)
+            ? "Corregir formación académica"
+            : editing
+              ? "Editar formación académica"
+              : "Añadir formación académica"
+        }
+      >
         <FormFormacion
           key={editing?.id ?? "nuevo"}
           onAdd={upsert}
@@ -837,13 +882,9 @@ function PasoFormacion({ exp, set, bit, onPendingChange }: { exp: Expediente; se
           esCorreccion={!!editing?.reemplazaA && !exp.formacion.some((x) => x.id === editing.id)}
           tieneMaestria={tieneMaestria}
           onPendingChange={onPendingChange}
-          onCancel={() => { onPendingChange(false); setForm(false); setEditing(null); }}
+          onCancel={cerrarForm}
         />
-      ) : (
-        <Button variant="outline" onClick={() => setForm(true)} className="self-start">
-          <Plus className="size-[18px]" /> Añadir formación
-        </Button>
-      )}
+      </Modal>
 
       <ConfirmEditModal
         open={!!pendingEdit}
@@ -872,14 +913,14 @@ const NIVELES_EXP: Experiencia["nivel"][] = [
   "Dirección académica",
   "Profesional calificada (no docente)",
 ];
-const CARGOS_EXP = [
-  "Investigación científica",
-  "Docente",
-  "Dirección académica",
-  "Profesional general",
-] as const;
 
 const DEDICACIONES_EXP = ["Tiempo completo", "Medio tiempo", "Horas semanales"] as const;
+
+function horasPorDedicacion(e: Pick<Experiencia, "dedicacion" | "horas">): number {
+  if (e.dedicacion === "Tiempo completo") return 40;
+  if (e.dedicacion === "Medio tiempo") return 20;
+  return horasNum(e.horas);
+}
 
 function FormExperiencia({
   onAdd,
@@ -895,126 +936,163 @@ function FormExperiencia({
   editing: Experiencia | null;
   esCorreccion?: boolean;
   onCancel: () => void;
-  fechaMinima: FechaMinimaExp | null;
+  fechaMinima: ReturnType<typeof fechaMinimaExperiencia>;
   onPendingChange: (pending: boolean) => void;
 }) {
   const [e, setE] = useState<Experiencia>(
-    editing
-      ? {
-          ...editing,
-          horasTotales:
-            editing.horasTotales ??
-            (horasNum(editing.horas) * semanasEntre(editing.inicio, finEfectivo(editing))).toFixed(0),
-        }
-      : {
-          id: rid(),
-          entidad: "",
-          cargo: "",
-          nivel: "Docencia universitaria",
-          vinculo: "Planta",
-          dedicacion: "Tiempo completo",
-          horas: "40",
-          inicio: "",
-          fin: "",
-          actualmente: false,
-          horasTotales: "",
-        }
+    editing ?? {
+      id: rid(),
+      entidad: "",
+      nivel: "Docencia universitaria",
+      vinculo: "Planta",
+      dedicacion: "Tiempo completo",
+      horas: "40",
+      inicio: "",
+      fin: "",
+      actualmente: false,
+    },
   );
   const [err, setErr] = useState<Record<string, string>>({});
   usePendiente(e, onPendingChange);
   const finCalculo = finEfectivo(e);
   const fechasOk = !!e.inicio && !!finCalculo && !fechasInconsistentes(e.inicio, finCalculo);
-  const semanas = fechasOk ? semanasEntre(e.inicio, finCalculo) : 0;
-  const totalHoras = horasNum(e.horasTotales);
-  // Promedio semanal real (sin tope): horas totales ÷ semanas transcurridas.
-  const horasSemanales = totalHoras > 0 && semanas > 0 ? totalHoras / semanas : 0;
+  const horasSemanales = horasPorDedicacion(e);
   const dur = fechasOk ? duracionCalendario(e.inicio, finCalculo) : null;
 
-  // Advertencia de dedicación simultánea (> 40 h en periodo coincidente).
-  const exceso = useMemo(
-    () =>
-      horasSemanales > 0 &&
-      excesoDedicacionSimultanea(
-        [...existentes.filter((x) => x.id !== e.id && x.id !== e.reemplazaA && esVigente(x)), e].map((x) => ({
-          inicio: x.inicio,
-          fin: finEfectivo(x),
-          horas: x.id === e.id ? horasSemanales : horasNum(x.horas),
-          nivel: x.nivel,
-        }))
-      ),
-    [existentes, e, horasSemanales]
+  const esPorHoras = e.dedicacion === "Horas semanales" || e.dedicacion === "Tiempo parcial";
+
+  // Advertencia de coincidencia temporal con otras experiencias.
+  const coincidencia =
+    horasSemanales > 0 &&
+    fechasOk &&
+    excesoDedicacionSimultanea(
+      [...existentes.filter((x) => x.id !== e.id && x.id !== e.reemplazaA && esVigente(x)), { ...e, fin: finCalculo }].map((x) => ({
+        inicio: x.inicio,
+        fin: finEfectivo(x),
+        horas: x.id === e.id ? horasSemanales : horasPorDedicacion(x),
+        nivel: x.nivel,
+      })),
+    );
+
+  const antesDeGrado = !!(e.inicio && fechaMinima?.fechaGrado && e.inicio < fechaMinima.fechaGrado);
+  const antesDeMatricula = !!(
+    !antesDeGrado &&
+    e.inicio &&
+    fechaMinima?.motivo === "matricula" &&
+    e.inicio < fechaMinima.fecha
   );
 
-  const anios = fechasOk ? aniosEntre(e.inicio, finCalculo) : 0;
   const horasReconocidas = Math.min(horasSemanales, HORAS_MAX_SEMANALES);
   const ptsExp =
-    anios > 0 && horasSemanales > 0
-      ? (anios * (horasReconocidas / HORAS_MAX_SEMANALES) * PUNTOS_EXPERIENCIA_ANIO[e.nivel]).toFixed(2)
+    dur && dur.decimal > 0 && horasSemanales > 0
+      ? (dur.decimal * (horasReconocidas / HORAS_MAX_SEMANALES) * PUNTOS_EXPERIENCIA_ANIO[e.nivel]).toFixed(2)
       : null;
-  const cargoAnterior = !!e.cargo && !CARGOS_EXP.includes(e.cargo as (typeof CARGOS_EXP)[number]);
 
   const guardar = () => {
     const errs: Record<string, string> = {};
     const hoy = hoyISO();
     if (!e.entidad.trim()) errs.entidad = "Requerido.";
-    if (!e.cargo.trim()) errs.cargo = "Selecciona el cargo.";
-    else if (cargoAnterior) errs.cargo = "Selecciona uno de los cargos vigentes para guardar este registro.";
     if (!e.inicio) errs.inicio = "Requerido.";
-    if (!String(e.horasTotales ?? "").trim()) errs.horasTotales = "Requerido.";
-    else if (!(totalHoras > 0)) errs.horasTotales = "Las horas trabajadas deben ser un número mayor que cero.";
-    // Fecha de inicio: nunca futura ni anterior a la fecha mínima (grado / matrícula).
     if (e.inicio && e.inicio > hoy) errs.inicio = "La fecha de inicio no puede ser posterior a la fecha actual.";
-    else if (e.inicio && fechaMinima && e.inicio < fechaMinima.fecha) errs.inicio = mensajeFechaMinima(fechaMinima);
-    // Fecha de finalización: obligatoria salvo experiencia vigente; nunca futura.
     if (!e.actualmente) {
       if (!e.fin) errs.fin = "Requerido.";
       else if (e.fin > hoy) errs.fin = "La fecha de finalización no puede ser posterior a la fecha actual.";
       else if (fechasInconsistentes(e.inicio, e.fin)) errs.fin = "La fecha de finalización no puede ser anterior a la fecha de inicio.";
     }
+    if (esPorHoras) {
+      if (!String(e.horas ?? "").trim()) errs.horas = "Requerido.";
+      else if (!(horasNum(e.horas) > 0)) errs.horas = "Ingresa un número de horas semanales mayor que cero.";
+    }
     setErr(errs);
-    if (Object.keys(errs).length === 0)
+    if (Object.keys(errs).length === 0) {
+      const horasFinal =
+        e.dedicacion === "Tiempo completo"
+          ? "40"
+          : e.dedicacion === "Medio tiempo"
+            ? "20"
+            : String(horasNum(e.horas));
       onAdd({
         ...(e.actualmente ? { ...e, fin: "" } : e),
-        // Se conserva el promedio real, aunque supere 40 h (el tope aplica solo al puntaje).
-        horas: horasSemanales.toFixed(2),
+        horas: horasFinal,
+        horasTotales: undefined,
       });
+    }
   };
 
   return (
-    <Card className="p-5">
+    <div className="flex flex-col">
       {esCorreccion && <CorreccionAviso />}
       {fechaMinima && (
         <p className="mb-4 text-[12px] text-text-secondary">
-          Fecha mínima de inicio: <span className="font-semibold text-navy">{fmtFecha(fechaMinima.fecha)}</span> (
-          {fechaMinima.motivo === "matricula" ? "matrícula profesional" : "grado del pregrado"}).
+          Referencia de habilitación profesional:{" "}
+          <span className="font-semibold text-navy">{fmtFecha(fechaMinima.fecha)}</span> (
+          {fechaMinima.motivo === "matricula" ? "matrícula profesional de Ingeniería" : "grado del pregrado"}). Puedes registrar cualquier fecha; el sistema valida el puntaje en la tabla.
         </p>
       )}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Field label="Entidad" required error={err.entidad}>
           <Input value={e.entidad} error={!!err.entidad} onChange={(ev) => setE({ ...e, entidad: ev.target.value })} />
         </Field>
-        <Field label="Cargo" required error={err.cargo} hint={cargoAnterior ? `Cargo registrado anteriormente: «${e.cargo}».` : undefined}>
-          <Select value={e.cargo} error={!!err.cargo} onChange={(ev) => setE({ ...e, cargo: ev.target.value })}>
-            <option value="">Seleccionar cargo…</option>
-            {cargoAnterior && <option value={e.cargo}>{e.cargo} (cargo anterior)</option>}
-            {CARGOS_EXP.map((cargo) => <option key={cargo}>{cargo}</option>)}
-          </Select>
-        </Field>
         <Field label="Tipo de actividad" required hint="Determina los puntos por año según el Decreto 1279.">
           <Select value={e.nivel} onChange={(ev) => setE({ ...e, nivel: ev.target.value as Experiencia["nivel"] })}>
             {NIVELES_EXP.map((n) => <option key={n}>{n}</option>)}
           </Select>
         </Field>
-        <Field label="Tipo de dedicación" required>
-          <Select value={e.dedicacion} onChange={(ev) => setE({ ...e, dedicacion: ev.target.value as Experiencia["dedicacion"] })}>
+        <Field
+          label="Tipo de dedicación"
+          required
+          hint={
+            e.dedicacion === "Tiempo completo"
+              ? "Equivale automáticamente a 40 horas/semana."
+              : e.dedicacion === "Medio tiempo"
+                ? "Equivale automáticamente a 20 horas/semana."
+                : "Indique las horas semanales certificadas (máximo 40 h/semana reconocibles)."
+          }
+        >
+          <Select
+            value={e.dedicacion}
+            onChange={(ev) => {
+              const dedicacion = ev.target.value as Experiencia["dedicacion"];
+              const horas =
+                dedicacion === "Tiempo completo"
+                  ? "40"
+                  : dedicacion === "Medio tiempo"
+                    ? "20"
+                    : e.dedicacion === "Tiempo completo" || e.dedicacion === "Medio tiempo"
+                      ? ""
+                      : e.horas;
+              setE({ ...e, dedicacion, horas });
+            }}
+          >
             {e.dedicacion === "Tiempo parcial" && <option>Tiempo parcial</option>}
             {DEDICACIONES_EXP.map((d) => <option key={d}>{d}</option>)}
           </Select>
         </Field>
+
+        {esPorHoras && (
+          <Field label="Horas semanales certificadas" required error={err.horas} hint="Máximo 40 h/semana reconocibles.">
+            <Input
+              type="number"
+              min={1}
+              step="any"
+              inputMode="decimal"
+              value={e.horas ?? ""}
+              error={!!err.horas}
+              onChange={(ev) => setE({ ...e, horas: ev.target.value })}
+              placeholder="Ej. 16"
+            />
+          </Field>
+        )}
+
         <Field label="Fecha de inicio" required error={err.inicio}>
-          <Input type="date" min={fechaMinima?.fecha} max={hoyISO()} value={e.inicio} error={!!err.inicio} onChange={(ev) => setE({ ...e, inicio: ev.target.value })} />
+          <Input type="date" max={hoyISO()} value={e.inicio} error={!!err.inicio} onChange={(ev) => setE({ ...e, inicio: ev.target.value })} />
         </Field>
-        <Field label="Fecha de finalización" required={!e.actualmente} error={err.fin} hint={e.actualmente ? "Experiencia vigente: se calcula hasta la fecha actual." : undefined}>
+        <Field
+          label="Fecha de finalización"
+          required={!e.actualmente}
+          error={err.fin}
+          hint={e.actualmente ? `Corte al día actual del sistema: ${fmtFecha(hoyISO())}.` : undefined}
+        >
           <Input
             type="date"
             min={e.inicio || undefined}
@@ -1034,31 +1112,31 @@ function FormExperiencia({
             Actualmente (esta experiencia continúa vigente)
           </label>
         </Field>
-        <Field label="Horas trabajadas (total del periodo)" required error={err.horasTotales} hint="Total de horas certificadas durante todo el periodo.">
-          <Input
-            type="number"
-            min={1}
-            step="any"
-            inputMode="decimal"
-            value={e.horasTotales ?? ""}
-            error={!!err.horasTotales}
-            onChange={(ev) => setE({ ...e, horasTotales: ev.target.value })}
-          />
-        </Field>
-        <Field label="Promedio de horas semanales (calculado)" hint="Horas totales ÷ semanas transcurridas. No editable.">
-          <div className="flex h-11 items-center rounded-[8px] border border-border-soft bg-disabled px-3 text-[14px] text-text-secondary" aria-live="polite">
-            {horasSemanales > 0 ? `${horasSemanales.toFixed(2)} h/semana · ${semanas.toFixed(1)} semanas` : "Complete las fechas y las horas"}
-          </div>
-        </Field>
+
         {dur && dur.totalDias > 0 && (
           <div className="md:col-span-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[8px] border border-border-soft bg-bg px-4 py-2">
             <span className="text-[12px] font-medium uppercase tracking-wide text-text-secondary">Duración calculada</span>
             <span className="text-[14px] font-bold text-navy">{fmtDuracion(dur)}</span>
-            <span className="text-[12px] text-text-secondary">({dur.decimal.toFixed(2)} años para el cálculo del puntaje)</span>
+            <span className="text-[12px] text-text-secondary">({dur.decimal.toFixed(2)} años calendario · {horasSemanales} h/sem)</span>
           </div>
         )}
         <CampoObservacion value={e.observacion} onChange={(v) => setE({ ...e, observacion: v })} />
       </div>
+
+      {antesDeGrado && (
+        <div className="mt-4">
+          <InlineAlert tone="warning">
+            Esta experiencia inicia antes de la fecha de grado del pregrado ({fmtFecha(fechaMinima?.fechaGrado)}). Se guardará marcada en naranja y el tramo previo al grado puntuará 0.00 pts.
+          </InlineAlert>
+        </div>
+      )}
+      {antesDeMatricula && (
+        <div className="mt-4">
+          <InlineAlert tone="error">
+            Con Pregrado en Ingeniería, el tramo posterior al grado y anterior a la tarjeta/matrícula profesional ({fmtFecha(fechaMinima?.fecha)}) se marcará en rojo y puntuará 0.00 pts.
+          </InlineAlert>
+        </div>
+      )}
       {horasSemanales > HORAS_MAX_SEMANALES && (
         <div className="mt-4">
           <InlineAlert tone="info">
@@ -1069,14 +1147,14 @@ function FormExperiencia({
       {ptsExp && (
         <div className="mt-4 rounded-[8px] border border-border-soft bg-navy/5 px-4 py-2.5">
           <p className="text-[13px] text-text-secondary">
-            Puntaje estimado (si no hubiera simultaneidad): <span className="font-bold text-navy">{ptsExp} pts</span> ({anios.toFixed(2)} años × {horasReconocidas.toFixed(2)}/{HORAS_MAX_SEMANALES} h reconocidas × {PUNTOS_EXPERIENCIA_ANIO[e.nivel]} pts/año)
+            Puntaje estimado (sin simultaneidad ni recortes de fecha): <span className="font-bold text-navy">{ptsExp} pts</span>
           </p>
         </div>
       )}
-      {exceso && (
+      {coincidencia && (
         <div className="mt-4">
           <InlineAlert tone="warning">
-            Esta experiencia coincide con otras y en conjunto superan las {HORAS_MAX_SEMANALES} horas semanales. Todos los registros se conservan; para el puntaje se reconocen como máximo {HORAS_MAX_SEMANALES} horas semanales en los periodos coincidentes.
+            Esta experiencia coincide temporalmente con otras. En tramos simultáneos solo puntúa la actividad de mayor valor por año según el Decreto 1279.
           </InlineAlert>
         </div>
       )}
@@ -1084,17 +1162,198 @@ function FormExperiencia({
         <Button variant="tertiary" onClick={onCancel}>Cancelar</Button>
         <Button variant="secondary" onClick={guardar}>{esCorreccion ? "Añadir registro corregido" : editing ? "Guardar cambios" : "Añadir registro"}</Button>
       </div>
+    </div>
+  );
+}
+
+function ChecklistEscalafon({
+  exp,
+  set,
+  criterios,
+}: {
+  exp: Expediente;
+  set: SetFn;
+  criterios: ConfigCategoriaEscalafon[];
+}) {
+  const r = resumenPuntaje(exp, criterios);
+  const { escalafon } = r;
+
+  const toggleManual = (id: string, checked: boolean) => {
+    set((prev) => ({
+      ...prev,
+      verificacionesEscalafon: {
+        ...(prev.verificacionesEscalafon ?? {}),
+        [id]: checked,
+      },
+    }));
+  };
+
+  return (
+    <Card className="p-5">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-[16px] font-semibold text-navy">Lista de chequeo — Requisitos de escalafón</h3>
+          <p className="text-[12px] text-text-secondary">
+            Evaluación automática en tiempo real según el Decreto 1279 y el reglamento interno. Los criterios son configurables desde Administración.
+          </p>
+        </div>
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold ${
+            escalafon.categoriaAsignada
+              ? "bg-success-bg text-success"
+              : "bg-warning-bg text-warning"
+          }`}
+        >
+          Categoría: {etiquetaCategoria(escalafon.categoriaAsignada)}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {escalafon.categorias.map((cat) => {
+          const esAsignada = escalafon.categoriaAsignada === cat.categoria;
+          const obligatorios = cat.items.filter((i) => !i.criterio.grupoAlternativo?.trim());
+          const gruposMap = new Map<string, typeof cat.items>();
+          for (const it of cat.items) {
+            const g = it.criterio.grupoAlternativo?.trim();
+            if (!g) continue;
+            const list = gruposMap.get(g) ?? [];
+            list.push(it);
+            gruposMap.set(g, list);
+          }
+
+          return (
+            <div
+              key={cat.categoria}
+              className={`rounded-[10px] border p-4 ${
+                esAsignada
+                  ? "border-success bg-success-bg/30"
+                  : cat.cumple
+                    ? "border-navy/30 bg-navy/5"
+                    : "border-border-soft bg-surface"
+              }`}
+            >
+              <div className="mb-2 flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[14px] font-bold text-navy">
+                    {cat.categoria} <span className="text-[11px] font-normal text-text-secondary">· {cat.articulo}</span>
+                  </p>
+                  <p className="text-[11px] text-text-secondary">{cat.descripcion}</p>
+                </div>
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                    cat.cumple ? "bg-success-bg text-success" : "bg-disabled text-text-secondary"
+                  }`}
+                >
+                  {cat.cumple ? (
+                    <>
+                      <CheckCircle2 className="size-3.5" /> {esAsignada ? "Asignada" : "Cumple"}
+                    </>
+                  ) : (
+                    <>
+                      <XCircle className="size-3.5" /> No cumple
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <ul className="mt-2 flex flex-col gap-2 text-[12px]">
+                {obligatorios.map((it) => (
+                  <li key={it.criterio.id} className="flex items-start gap-2">
+                    {it.cumple ? (
+                      <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
+                    ) : (
+                      <XCircle className="mt-0.5 size-4 shrink-0 text-text-secondary" />
+                    )}
+                    <div className="flex-1">
+                      {it.criterio.tipo === "manual" ? (
+                        <label className="flex cursor-pointer items-start gap-2">
+                          <input
+                            type="checkbox"
+                            className="mt-0.5 size-4 shrink-0 accent-navy"
+                            checked={!!exp.verificacionesEscalafon?.[it.criterio.id]}
+                            onChange={(ev) => toggleManual(it.criterio.id, ev.target.checked)}
+                          />
+                          <span className="text-text-primary">{it.criterio.descripcion}</span>
+                        </label>
+                      ) : (
+                        <p className="text-text-primary">{it.criterio.descripcion}</p>
+                      )}
+                      <p className="text-[11px] text-text-secondary">{it.detalle}</p>
+                    </div>
+                  </li>
+                ))}
+
+                {Array.from(gruposMap.entries()).map(([gKey, items]) => {
+                  const cumpleGrupo = items.some((i) => i.cumple);
+                  return (
+                    <li
+                      key={gKey}
+                      className="rounded-[8px] border border-border-soft bg-bg/70 p-2.5"
+                    >
+                      <p className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-navy">
+                        <span>Requisitos alternativos (cumplir al menos uno)</span>
+                        <span className={cumpleGrupo ? "text-success" : "text-text-secondary"}>
+                          {cumpleGrupo ? "Cumple" : "Pendiente"}
+                        </span>
+                      </p>
+                      <ul className="flex flex-col gap-1.5">
+                        {items.map((it) => (
+                          <li key={it.criterio.id} className="flex items-start gap-2">
+                            {it.cumple ? (
+                              <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-success" />
+                            ) : (
+                              <XCircle className="mt-0.5 size-3.5 shrink-0 text-text-secondary" />
+                            )}
+                            <div className="flex-1">
+                              {it.criterio.tipo === "manual" ? (
+                                <label className="flex cursor-pointer items-start gap-2">
+                                  <input
+                                    type="checkbox"
+                                    className="mt-0.5 size-3.5 shrink-0 accent-navy"
+                                    checked={!!exp.verificacionesEscalafon?.[it.criterio.id]}
+                                    onChange={(ev) => toggleManual(it.criterio.id, ev.target.checked)}
+                                  />
+                                  <span className="text-text-primary">{it.criterio.descripcion}</span>
+                                </label>
+                              ) : (
+                                <p className="text-text-primary">{it.criterio.descripcion}</p>
+                              )}
+                              <p className="text-[11px] text-text-secondary">{it.detalle}</p>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
     </Card>
   );
 }
 
-function PasoExperiencia({ exp, set, bit, onPendingChange }: { exp: Expediente; set: SetFn; bit: BitFn; onPendingChange: (pending: boolean) => void }) {
+function PasoExperiencia({
+  exp,
+  set,
+  bit,
+  onPendingChange,
+  criterios,
+}: {
+  exp: Expediente;
+  set: SetFn;
+  bit: BitFn;
+  onPendingChange: (pending: boolean) => void;
+  criterios: ConfigCategoriaEscalafon[];
+}) {
   const [form, setForm] = useState(false);
   const [editing, setEditing] = useState<Experiencia | null>(null);
   const [pendingEdit, setPendingEdit] = useState<Experiencia | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Experiencia | null>(null);
   const col = useColeccion<Experiencia>(exp, set, bit, "experiencia", "Experiencia", (r) =>
-    `${r.cargo} · ${r.entidad} (${fmtFecha(r.inicio)} — ${r.actualmente ? "Actualidad" : fmtFecha(r.fin)}) · ${horasNum(r.horas).toFixed(2)} h/sem`
+    `${r.nivel} · ${r.entidad} (${fmtFecha(r.inicio)} — ${r.actualmente ? `Actualidad (${fmtFecha(hoyLocalISO())})` : fmtFecha(r.fin)}) · ${r.dedicacion}`,
   );
 
   const upsert = (r: Experiencia) => {
@@ -1104,34 +1363,47 @@ function PasoExperiencia({ exp, set, bit, onPendingChange }: { exp: Expediente; 
     onPendingChange(false);
   };
 
-  const res = resumenPuntaje(exp).experiencia;
+  const cerrarForm = () => {
+    onPendingChange(false);
+    setForm(false);
+    setEditing(null);
+  };
+
+  const res = resumenPuntaje(exp, criterios).experiencia;
   const porId = new Map(res.detalle.map((d) => [d.id, d]));
-  const nombre = new Map(exp.experiencia.map((x) => [x.id, `${x.cargo} · ${x.entidad}`]));
   const fechaMinima = fechaMinimaExperiencia(exp.formacion);
-  const incompatibles = new Set(experienciasIncompatibles(exp).map((x) => x.id));
+  const hayAntesPregrado = res.detalle.some((d) => d.estadoFecha === "antes_pregrado");
+  const hayAntesMatricula = res.detalle.some((d) => d.estadoFecha === "antes_matricula");
+  const hoyTexto = fmtFecha(hoyLocalISO());
 
   return (
     <div className="flex flex-col gap-4">
-      {incompatibles.size > 0 && fechaMinima && (
-        <InlineAlert tone="error">
-          {mensajeFechaMinima(fechaMinima)} {incompatibles.size} experiencia(s) inician antes de esa fecha (marcadas abajo). Corrige la fecha de inicio antes de finalizar la valoración.
-        </InlineAlert>
-      )}
-      {res.hayExceso && (
+      {hayAntesPregrado && (
         <InlineAlert tone="warning">
-          Existen experiencias simultáneas que superan conjuntamente las {HORAS_MAX_SEMANALES} horas semanales. Todas se conservan y participan en el cálculo; solo se limita el reconocimiento en los periodos coincidentes (ver desglose).
+          Las experiencias resaltadas en naranja inician antes de la fecha de grado del pregrado y no puntúan en el tramo previo al grado.
         </InlineAlert>
       )}
+      {hayAntesMatricula && (
+        <InlineAlert tone="error">
+          Las experiencias resaltadas en rojo corresponden a Pregrado en Ingeniería sin tarjeta/matrícula profesional vigente en ese tramo (0.00 pts hasta la fecha de matrícula).
+        </InlineAlert>
+      )}
+      {res.detalle.some((d) => d.simultanea) && (
+        <InlineAlert tone="info">
+          {CRITERIO_SIMULTANEIDAD}
+        </InlineAlert>
+      )}
+
       {exp.experiencia.length > 0 && (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-[14px]">
+            <table className="w-full min-w-[880px] text-[14px]">
               <thead>
                 <tr className="border-b border-border-soft bg-bg/60 text-left text-[12px] font-semibold uppercase tracking-wide text-text-secondary">
-                  <th className="px-4 py-3">Entidad / cargo</th>
-                  <th className="px-4 py-3">Periodo y duración</th>
-                  <th className="px-4 py-3 text-right">Horas/sem registradas</th>
-                  <th className="px-4 py-3 text-right">Horas/sem reconocidas</th>
+                  <th className="px-4 py-3">Entidad / Actividad</th>
+                  <th className="px-4 py-3">Periodo</th>
+                  <th className="px-4 py-3">Tiempo certificado</th>
+                  <th className="px-4 py-3">Tiempo reconocido</th>
                   <th className="px-4 py-3 text-right">Puntos</th>
                   <th className="px-4 py-3">Acciones</th>
                 </tr>
@@ -1140,33 +1412,64 @@ function PasoExperiencia({ exp, set, bit, onPendingChange }: { exp: Expediente; 
                 {exp.experiencia.map((r) => {
                   const det = porId.get(r.id);
                   const vig = esVigente(r);
+                  const rowCls =
+                    det?.estadoFecha === "antes_matricula"
+                      ? "bg-red-50/90 border-l-4 border-l-red-600"
+                      : det?.estadoFecha === "antes_pregrado"
+                        ? "bg-orange-50/90 border-l-4 border-l-orange-500"
+                        : "";
+                  const horasMostrar = horasPorDedicacion(r);
                   return (
-                    <tr key={r.id} className="border-b border-border-soft align-top last:border-0">
+                    <tr key={r.id} className={`border-b border-border-soft align-top last:border-0 ${rowCls}`}>
                       <td className="px-4 py-3">
                         <p className={`font-medium text-text-primary ${col.segunda ? tonoTexto(r) : ""}`}>{r.entidad}</p>
                         <p className="text-[12px] text-text-secondary">
-                          {r.cargo}
-                          {r.cargo && !CARGOS_EXP.includes(r.cargo as (typeof CARGOS_EXP)[number]) ? " (cargo anterior)" : ""} · {r.nivel} · {r.dedicacion}
+                          {r.nivel} · {r.dedicacion} ({horasMostrar} h/sem)
                         </p>
-                        {incompatibles.has(r.id) && (
-                          <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-error">
-                            <AlertTriangle className="size-3" /> Inicia antes de {fmtFecha(fechaMinima!.fecha)}
+                        {det?.estadoFecha === "antes_pregrado" && (
+                          <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-semibold text-orange-800">
+                            <AlertTriangle className="size-3" /> Anterior al grado del pregrado (0 pts en tramo previo)
+                          </span>
+                        )}
+                        {det?.estadoFecha === "antes_matricula" && (
+                          <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-800">
+                            <AlertTriangle className="size-3" /> Sin tarjeta/matrícula profesional (0 pts en tramo previo)
+                          </span>
+                        )}
+                        {det?.descartadaPorSimultaneidad && (
+                          <p className="mt-1 text-[11px] font-semibold text-navy/80">
+                            Traslapada con experiencia de mayor puntaje (descontada en simultaneidad)
                           </p>
                         )}
-                        {det?.simultanea && <p className="mt-1 text-[11px] font-semibold text-warning">Simultánea con otra(s) experiencia(s)</p>}
                         {r.observacion?.trim() && <p className="mt-0.5 text-[11px] italic text-text-secondary">Observación: {r.observacion}</p>}
                         {col.segunda && <div className="mt-1.5"><EnvioBadge r={r} /></div>}
                       </td>
                       <td className="px-4 py-3 tabular-nums text-text-secondary">
-                        {fmtFecha(r.inicio)} → {r.actualmente ? "Actualidad" : fmtFecha(r.fin)}
-                        <p className="text-[12px] font-medium text-navy">{fmtDuracion(duracionCalendario(r.inicio, finEfectivo(r)))}</p>
+                        <p>{fmtFecha(r.inicio)} → {r.actualmente ? `Actualidad (${hoyTexto})` : fmtFecha(r.fin)}</p>
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-text-primary">
-                        {horasNum(r.horas).toFixed(2)}
-                        {r.horasTotales && <p className="text-[11px] text-text-secondary">{r.horasTotales} h totales</p>}
+                      <td className="px-4 py-3 text-text-primary">
+                        <p className="font-medium text-navy">
+                          {det ? fmtDuracion(det.duracionCertificada) : fmtDuracion(duracionCalendario(r.inicio, finEfectivo(r)))}
+                        </p>
+                        <p className="text-[11px] tabular-nums text-text-secondary">
+                          {det ? `${det.anios.toFixed(2)} años` : ""}
+                        </p>
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-text-primary">{det ? det.horasReconocidas.toFixed(2) : "—"}</td>
-                      <td className="px-4 py-3 text-right tabular-nums font-semibold text-navy">{det ? det.puntos.toFixed(2) : vig ? "0.00" : "No puntúa"}</td>
+                      <td className="px-4 py-3 text-text-primary">
+                        {vig && det ? (
+                          <>
+                            <p className="font-medium text-navy">{fmtDiasReconocidos(det.diasReconocidos)}</p>
+                            <p className="text-[11px] tabular-nums text-text-secondary">
+                              {det.aniosReconocidosTC.toFixed(2)} años equiv. TC
+                            </p>
+                          </>
+                        ) : (
+                          <span className="text-[12px] text-text-secondary">No puntúa</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums font-semibold text-navy">
+                        {det ? det.puntos.toFixed(2) : vig ? "0.00" : "No puntúa"}
+                      </td>
                       <td className="px-4 py-3">
                         <AccionesRegistro
                           r={r}
@@ -1194,34 +1497,24 @@ function PasoExperiencia({ exp, set, bit, onPendingChange }: { exp: Expediente; 
         </Card>
       )}
 
-      {res.simultaneos.length > 0 && (
-        <Card className="p-5">
-          <h3 className="text-[15px] font-semibold text-navy">Desglose de periodos simultáneos</h3>
-          <p className="mb-3 text-[12px] text-text-secondary">{CRITERIO_SIMULTANEIDAD}</p>
-          <ul className="flex flex-col gap-2.5">
-            {res.simultaneos.map((s) => (
-              <li key={`${s.inicio}-${s.fin}-${s.ids.join("-")}`} className="rounded-[8px] border border-border-soft px-3 py-2.5 text-[13px]">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="font-semibold tabular-nums text-text-primary">{fmtFecha(s.inicio)} – {fmtFecha(s.fin)}</span>
-                  <span className="text-[12px] tabular-nums text-text-secondary">
-                    Registradas: <b className="text-text-primary">{s.horasRegistradas.toFixed(2)} h/sem</b> · Reconocidas: <b className="text-navy">{s.horasReconocidas.toFixed(2)} h/sem</b>
-                  </span>
-                </div>
-                <ul className="mt-1.5 flex flex-col gap-0.5 text-[12px] text-text-secondary">
-                  {s.ids.map((id) => (
-                    <li key={id} className="flex justify-between gap-3">
-                      <span className="truncate">{nombre.get(id) ?? id}</span>
-                      <span className="shrink-0 tabular-nums">{(s.reconocidasPorId[id] ?? 0).toFixed(2)} h reconocidas</span>
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
+      <Button variant="outline" onClick={() => { setEditing(null); setForm(true); }} className="self-start">
+        <Plus className="size-[18px]" /> Añadir experiencia
+      </Button>
 
-      {form ? (
+      <ChecklistEscalafon exp={exp} set={set} criterios={criterios} />
+
+      <Modal
+        open={form}
+        wide
+        onClose={cerrarForm}
+        title={
+          editing?.reemplazaA && !exp.experiencia.some((x) => x.id === editing.id)
+            ? "Corregir experiencia calificada"
+            : editing
+              ? "Editar experiencia calificada"
+              : "Añadir experiencia calificada"
+        }
+      >
         <FormExperiencia
           key={editing?.id ?? "nuevo"}
           onAdd={upsert}
@@ -1230,13 +1523,9 @@ function PasoExperiencia({ exp, set, bit, onPendingChange }: { exp: Expediente; 
           esCorreccion={!!editing?.reemplazaA && !exp.experiencia.some((x) => x.id === editing.id)}
           fechaMinima={fechaMinima}
           onPendingChange={onPendingChange}
-          onCancel={() => { onPendingChange(false); setForm(false); setEditing(null); }}
+          onCancel={cerrarForm}
         />
-      ) : (
-        <Button variant="outline" onClick={() => setForm(true)} className="self-start">
-          <Plus className="size-[18px]" /> Añadir experiencia
-        </Button>
-      )}
+      </Modal>
 
       <ConfirmEditModal
         open={!!pendingEdit}
@@ -1293,7 +1582,9 @@ function FormProducto({
   onPendingChange: (pending: boolean) => void;
 }) {
   const [p, setP] = useState<Producto>(
-    editing ?? { id: rid(), tipo: "Artículo", nombre: "", autores: 1, requierePares: false, tipoArticulo: "Artículo completo" }
+    editing
+      ? { ...editing, doi: editing.doi ?? editing.issnSecundario }
+      : { id: rid(), tipo: "Artículo", nombre: "", autores: 1, requierePares: false, tipoArticulo: "Artículo completo" }
   );
   // Texto del campo de autores (permite borrar y reescribir con el teclado).
   const [autoresTxt, setAutoresTxt] = useState(String(editing?.autores ?? 1));
@@ -1364,7 +1655,7 @@ function FormProducto({
   };
 
   return (
-    <Card className="p-5">
+    <div className="flex flex-col">
       {esCorreccion && <CorreccionAviso />}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Field label="Tipo de producto académico" required>
@@ -1395,8 +1686,12 @@ function FormProducto({
             <Field label="ISSN">
               <Input value={p.issn ?? ""} placeholder="Ej. 1234-5678" onChange={(e) => setP({ ...p, issn: e.target.value })} />
             </Field>
-            <Field label="ISSN secundario (opcional)">
-              <Input value={p.issnSecundario ?? ""} placeholder="Ej. 8765-4321" onChange={(e) => setP({ ...p, issnSecundario: e.target.value })} />
+            <Field label="DOI (opcional)">
+              <Input
+                value={p.doi ?? ""}
+                placeholder="Ej. 10.1000/xyz123"
+                onChange={(e) => setP({ ...p, doi: e.target.value, issnSecundario: undefined })}
+              />
             </Field>
           </>
         )}
@@ -1520,11 +1815,23 @@ function FormProducto({
         <Button variant="tertiary" onClick={onCancel}>Cancelar</Button>
         <Button variant="secondary" onClick={guardar}>{esCorreccion ? "Añadir registro corregido" : editing ? "Guardar cambios" : "Añadir producto"}</Button>
       </div>
-    </Card>
+    </div>
   );
 }
 
-function PasoProductividad({ exp, set, bit, onPendingChange }: { exp: Expediente; set: SetFn; bit: BitFn; onPendingChange: (pending: boolean) => void }) {
+function PasoProductividad({
+  exp,
+  set,
+  bit,
+  onPendingChange,
+  criterios,
+}: {
+  exp: Expediente;
+  set: SetFn;
+  bit: BitFn;
+  onPendingChange: (pending: boolean) => void;
+  criterios: ConfigCategoriaEscalafon[];
+}) {
   const [form, setForm] = useState(false);
   const [editing, setEditing] = useState<Producto | null>(null);
   const [pendingEdit, setPendingEdit] = useState<Producto | null>(null);
@@ -1533,13 +1840,19 @@ function PasoProductividad({ exp, set, bit, onPendingChange }: { exp: Expediente
     const pts = puntajeProducto(p);
     return `${p.tipo}: "${p.nombre}" · ${p.autores} autor(es) · ${pts > 0 ? pts.toFixed(2) + " pts" : "Pendiente pares"}`;
   });
-  const res = resumenPuntaje(exp).productividad;
+  const res = resumenPuntaje(exp, criterios).productividad;
 
   const upsert = (p: Producto) => {
     col.guardar(p);
     setForm(false);
     setEditing(null);
     onPendingChange(false);
+  };
+
+  const cerrarForm = () => {
+    onPendingChange(false);
+    setForm(false);
+    setEditing(null);
   };
 
   const grupos = exp.productividad.reduce<Record<string, Producto[]>>((acc, p) => {
@@ -1562,6 +1875,7 @@ function PasoProductividad({ exp, set, bit, onPendingChange }: { exp: Expediente
                   const pts = puntajeProducto(p);
                   const pend = p.requierePares && p.conceptoPares !== "Registrado";
                   const vig = esVigente(p);
+                  const doiTxt = p.doi || p.issnSecundario;
                   return (
                     <li key={p.id} className="flex items-start gap-3 px-3 py-2.5">
                       <div className="min-w-0 flex-1">
@@ -1571,7 +1885,7 @@ function PasoProductividad({ exp, set, bit, onPendingChange }: { exp: Expediente
                             p.clasificacion,
                             p.fecha && fmtFecha(p.fecha),
                             p.issn && `ISSN ${p.issn}`,
-                            p.issnSecundario && `ISSN secundario ${p.issnSecundario}`,
+                            doiTxt && `DOI ${doiTxt}`,
                             `${p.autores} autor${p.autores === 1 ? "" : "es"}`,
                           ].filter(Boolean).join(" · ")}
                         </span>
@@ -1607,7 +1921,22 @@ function PasoProductividad({ exp, set, bit, onPendingChange }: { exp: Expediente
         </div>
       )}
 
-      {form ? (
+      <Button variant="outline" onClick={() => { setEditing(null); setForm(true); }} className="self-start">
+        <Plus className="size-[18px]" /> Añadir producto
+      </Button>
+
+      <Modal
+        open={form}
+        wide
+        onClose={cerrarForm}
+        title={
+          editing?.reemplazaA && !exp.productividad.some((x) => x.id === editing.id)
+            ? "Corregir producto académico"
+            : editing
+              ? "Editar producto académico"
+              : "Añadir producto académico"
+        }
+      >
         <FormProducto
           key={editing?.id ?? "nuevo"}
           onAdd={upsert}
@@ -1615,13 +1944,9 @@ function PasoProductividad({ exp, set, bit, onPendingChange }: { exp: Expediente
           editing={editing}
           esCorreccion={!!editing?.reemplazaA && !exp.productividad.some((x) => x.id === editing.id)}
           onPendingChange={onPendingChange}
-          onCancel={() => { onPendingChange(false); setForm(false); setEditing(null); }}
+          onCancel={cerrarForm}
         />
-      ) : (
-        <Button variant="outline" onClick={() => setForm(true)} className="self-start">
-          <Plus className="size-[18px]" /> Añadir producto
-        </Button>
-      )}
+      </Modal>
 
       <ConfirmEditModal
         open={!!pendingEdit}
@@ -1646,11 +1971,12 @@ function PasoProductividad({ exp, set, bit, onPendingChange }: { exp: Expediente
 
 const MOTIVO_LABEL: Record<string, string> = {
   pendiente: "Pendiente de convalidación",
-  "no-mejor-pregrado": "No es el pregrado de mayor puntaje",
+  "no-mejor-pregrado": "Cubierto por pregrado anterior",
+  "diferencia-pregrado": "Diferencia reconocida hasta el tope máximo de pregrado (183 pts)",
   "tope-grupo": "Tope del grupo alcanzado",
   "tope-combo": "Ajuste por tope de la combinación",
   "tope-global": "Tope máximo de posgrados alcanzado",
-  "limite-doctorados": "No participa por límite de títulos de Doctorado",
+  "limite-doctorados": "Solo puntúa el primer Doctorado",
 };
 
 const GRUPO_INFO: { key: "espNormales" | "maestrias" | "clinicas" | "doctorados"; titulo: string; topeTxt: string }[] = [
@@ -1708,19 +2034,22 @@ function FilaGrupo({ titulo, topeTxt, sub, items }: { titulo: string; topeTxt: s
   );
 }
 
-function PasoResumen({ exp, set }: { exp: Expediente; set: SetFn }) {
+function PasoResumen({
+  exp,
+  set,
+  criterios,
+}: {
+  exp: Expediente;
+  set: SetFn;
+  criterios: ConfigCategoriaEscalafon[];
+}) {
   const [traza, setTraza] = useState(false);
   const [calc, setCalc] = useState(false);
-  const r = resumenPuntaje(exp);
+  const r = resumenPuntaje(exp, criterios);
   const fd = r.formacionDetalle;
   const d = exp.docente;
   const valorPuntoOk = PARAMS.valorPuntoDefinido;
-  const factorDed =
-    d.dedicacion === "Medio tiempo"
-      ? 0.5
-      : d.dedicacion === "Horas semanales"
-        ? Math.min(horasNum(d.horasDedicacion) / HORAS_MAX_SEMANALES, 1)
-        : 1;
+  const factorDed = d.dedicacion === "Medio tiempo" ? 0.5 : 1;
   const estimativo = r.total * exp.valorPunto * factorDed;
   const filas = [
     { k: "Formación académica", v: r.formacion },
@@ -1736,7 +2065,7 @@ function PasoResumen({ exp, set }: { exp: Expediente; set: SetFn }) {
           <div>
             <p className="text-[12px] font-semibold uppercase tracking-wide text-yellow">Resultado de categorización</p>
             <p className="mt-1 text-[14px] text-white/70">Categoría docente calculada</p>
-            <p className="mt-1 text-[24px] font-bold leading-tight">{r.categoriaCalculada}</p>
+            <p className="mt-1 text-[24px] font-bold leading-tight">{etiquetaCategoria(r.categoriaCalculada)}</p>
             <p className="text-[13px] text-white/80">{r.categoria} puntos asociados a la categoría</p>
           </div>
           <div className="mt-3 sm:mt-0 sm:text-right">
@@ -1772,7 +2101,7 @@ function PasoResumen({ exp, set }: { exp: Expediente; set: SetFn }) {
                 ))}
                 <tr className="bg-navy/5 font-semibold text-navy">
                   <td className="py-2 pl-1">Valoración {exp.numeroValoracion ?? 2} (en curso)</td>
-                  <td className="py-2">{r.categoriaCalculada}</td>
+                  <td className="py-2">{etiquetaCategoria(r.categoriaCalculada)}</td>
                   <td className="py-2 text-right tabular-nums">{r.formacion.toFixed(2)}</td>
                   <td className="py-2 text-right tabular-nums">{r.experiencia.valor.toFixed(2)}</td>
                   <td className="py-2 text-right tabular-nums">{r.productividad.valor.toFixed(2)}</td>
@@ -1793,7 +2122,7 @@ function PasoResumen({ exp, set }: { exp: Expediente; set: SetFn }) {
             ["Sede", d.sede || "—"],
             ["Tipo de vinculación", "Docente de planta"],
             ["Dedicación", d.dedicacion || "—"],
-            ["Categoría", r.categoriaCalculada],
+            ["Categoría", etiquetaCategoria(r.categoriaCalculada)],
             ["Fecha de creación", fmtFecha(exp.creado)],
           ].map(([k, v]) => (
             <div key={k}>
@@ -1970,13 +2299,14 @@ function PasoResumen({ exp, set }: { exp: Expediente; set: SetFn }) {
 // =====================================================================
 
 export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Expediente; onSalir: () => void; onVerValoraciones?: () => void }) {
-  const { guardar, usuario } = useStore();
+  const { guardar, usuario, criteriosEscalafon } = useStore();
   const [exp, setExp] = useState<Expediente>(inicial);
   const [paso, setPaso] = useState(() => Math.max(...(inicial.pasosCompletados ?? [0]), 0));
 
   const [toast, setToast] = useState<string | null>(null);
   const cerrarToast = useCallback(() => setToast(null), []);
   const segunda = enSegundaValoracion(exp);
+  const guardandoRef = useRef(false);
 
   // Helper: append a bitácora entry with user identity (y confirma visualmente)
   const bit: BitFn = (accion, elemento, detalle) => {
@@ -2019,35 +2349,9 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
     if (!d.identificacion.trim()) e.identificacion = "Ingrese la identificación.";
     if (!d.facultad) e.facultad = "Seleccione la facultad.";
     if (!d.sede) e.sede = "Seleccione la sede.";
-    if (!d.dedicacion) e.dedicacion = "Seleccione la dedicación.";
-    if (d.dedicacion === "Horas semanales" && horasNum(d.horasDedicacion) <= 0)
-      e.horasDedicacion = "Ingrese las horas semanales de dedicación.";
+    if (!d.dedicacion || d.dedicacion === "Horas semanales") e.dedicacion = "Seleccione la dedicación.";
     setErrores(e);
     return Object.keys(e).length === 0;
-  };
-
-  const siguiente = () => {
-    if (paso === 0 && !validarPaso1()) return;
-    if (paso >= 1 && paso <= 3 && formPendiente) {
-      setDestinoPendiente(paso + 1);
-      return;
-    }
-    // Log first paso-1 advance as "creation" when bitácora is empty
-    if (paso === 0 && exp.bitacora.length === 0) {
-      bit(
-        "Creación de expediente",
-        "Datos básicos",
-        `Docente: ${exp.docente.nombre} · Sede: ${exp.docente.sede} · Dedicación: ${exp.docente.dedicacion}`
-      );
-    }
-    const next = Math.min(paso + 1, 4);
-    setExp((prev) => ({
-      ...prev,
-      pasosCompletados: Array.from(new Set([...(prev.pasosCompletados ?? []), paso, next])).sort(),
-    }));
-    setPaso(next);
-    setMaxPaso((m) => Math.max(m, next));
-    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   // Manejo unificado de errores de guardado. En conflicto de concurrencia
@@ -2067,36 +2371,87 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
     setErrorGuardado(error instanceof Error ? error.message : fallback);
   };
 
-  const guardarBorrador = async () => {
-    if (guardando) return;
+  const guardarBorrador = async (
+    expOverride?: Expediente,
+    opciones?: { silencioso?: boolean; mantenerEstado?: boolean },
+  ) => {
+    if (guardandoRef.current) return;
+    const base = expOverride ?? exp;
+    if (!base.id && !base.docente.nombre.trim()) return;
     const entry: BitacoraEntry = {
       usuario: usuario.nombre,
       rol: usuario.rol,
       fecha: nowStr(),
-      accion: "Guardado de borrador",
+      accion: opciones?.silencioso ? "Guardado automático de borrador" : "Guardado de borrador",
       elemento: `Paso ${paso + 1}`,
       detalle: `Paso actual: ${PASOS[paso]}`,
     };
-    const next = {
-      ...exp,
-      estado: "En proceso" as const,
-      pasosCompletados: Array.from(new Set([...(exp.pasosCompletados ?? []), paso])).sort(),
-      bitacora: [...exp.bitacora, entry],
+    const next: Expediente = {
+      ...base,
+      estado: opciones?.mantenerEstado ? base.estado : ("En proceso" as const),
+      pasosCompletados: Array.from(new Set([...(base.pasosCompletados ?? []), paso])).sort(),
+      bitacora: opciones?.silencioso ? base.bitacora : [...base.bitacora, entry],
     };
     setExp(next);
+    guardandoRef.current = true;
     setGuardando(true);
     setEstadoGuardado("saving");
     setErrorGuardado(null);
     try {
       const saved = await guardar(next);
-      setExp(saved);
+      setExp((prev) => ({
+        ...prev,
+        id: saved.id,
+        version: saved.version,
+        bitacora: saved.bitacora,
+      }));
       setEstadoGuardado("saved");
       window.setTimeout(() => setEstadoGuardado("idle"), 2500);
     } catch (error) {
       manejarErrorGuardado(error, "No fue posible guardar el borrador.");
     } finally {
+      guardandoRef.current = false;
       setGuardando(false);
     }
+  };
+
+  const irAPaso = (destino: number, registrarCreacion = false) => {
+    let bitacora = exp.bitacora;
+    if (registrarCreacion && bitacora.length === 0) {
+      bitacora = [
+        {
+          usuario: usuario.nombre,
+          rol: usuario.rol,
+          fecha: nowStr(),
+          accion: "Creación de expediente",
+          elemento: "Datos básicos",
+          detalle: `Docente: ${exp.docente.nombre} · Sede: ${exp.docente.sede} · Dedicación: ${exp.docente.dedicacion}`,
+        },
+      ];
+    }
+    const nextExp: Expediente = {
+      ...exp,
+      bitacora,
+      pasosCompletados: Array.from(new Set([...(exp.pasosCompletados ?? []), paso, destino])).sort(),
+    };
+    setExp(nextExp);
+    setPaso(destino);
+    setMaxPaso((m) => Math.max(m, destino));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    void guardarBorrador(nextExp, {
+      silencioso: true,
+      mantenerEstado: nextExp.estado === "Completada",
+    });
+  };
+
+  const siguiente = () => {
+    if (paso === 0 && !validarPaso1()) return;
+    if (paso >= 1 && paso <= 3 && formPendiente) {
+      setDestinoPendiente(paso + 1);
+      return;
+    }
+    const next = Math.min(paso + 1, 4);
+    irAPaso(next, paso === 0);
   };
 
   const intentarFinalizar = () => {
@@ -2114,30 +2469,28 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
     const sinMat = pregradosSinMatricula(exp);
     if (sinMat.length)
       fx.push(`Registra la fecha de matrícula profesional del pregrado de Ingeniería: ${sinMat.map((f) => f.titulo).join(", ")}.`);
-    const incompatibles = experienciasIncompatibles(exp);
-    const min = fechaMinimaExperiencia(exp.formacion);
-    if (incompatibles.length && min)
-      fx.push(`${incompatibles.length} experiencia(s) inician antes de la fecha mínima permitida (${fmtFecha(min.fecha)}). Corrige la fecha de inicio.`);
     setFaltantes(fx);
     setConfirm(true);
   };
 
   const finalizar = async () => {
-    if (guardando) return;
-    const r2 = resumenPuntaje(exp);
+    if (guardandoRef.current) return;
+    const r2 = resumenPuntaje(exp, criteriosEscalafon);
     const entry: BitacoraEntry = {
       usuario: usuario.nombre,
       rol: usuario.rol,
       fecha: nowStr(),
       accion: segunda ? `Finalización de la valoración ${exp.numeroValoracion}` : "Finalización de valoración",
       elemento: "Expediente",
-      detalle: `Puntaje total: ${r2.total.toFixed(2)} pts · Formación: ${r2.formacion} · Categoría: ${r2.categoriaCalculada} (${r2.categoria} pts) · Experiencia: ${r2.experiencia.valor} · Productividad: ${r2.productividad.valor}`,
+      detalle: `Puntaje total: ${r2.total.toFixed(2)} pts · Formación: ${r2.formacion} · Categoría: ${etiquetaCategoria(r2.categoriaCalculada)} (${r2.categoria} pts) · Experiencia: ${r2.experiencia.valor} · Productividad: ${r2.productividad.valor}`,
     };
     const cerrado: Expediente = {
       ...exp,
+      categoria: r2.categoriaCalculada,
       estado: "Completada",
       bitacora: [...exp.bitacora, entry],
     };
+    guardandoRef.current = true;
     setGuardando(true);
     setEstadoGuardado("saving");
     setErrorGuardado(null);
@@ -2150,6 +2503,7 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
     } catch (error) {
       manejarErrorGuardado(error, "No fue posible finalizar la valoración.");
     } finally {
+      guardandoRef.current = false;
       setGuardando(false);
     }
   };
@@ -2158,7 +2512,7 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
     return <Exito exp={exito} onInicio={onSalir} onExportar={onVerValoraciones ?? onSalir} />;
   }
 
-  const r = resumenPuntaje(exp);
+  const r = resumenPuntaje(exp, criteriosEscalafon);
 
   return (
     <div className="flex flex-col gap-6">
@@ -2167,17 +2521,12 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
           paso={paso}
           maxPaso={maxPaso}
           onGoto={(i) => {
-            if (i <= maxPaso) {
-              if (formPendiente && i !== paso) {
+            if (i <= maxPaso && i !== paso) {
+              if (formPendiente) {
                 setDestinoPendiente(i);
                 return;
               }
-              setExp((prev) => ({
-                ...prev,
-                pasosCompletados: Array.from(new Set([...(prev.pasosCompletados ?? []), i])).sort(),
-              }));
-              setPaso(i);
-              window.scrollTo({ top: 0, behavior: "smooth" });
+              irAPaso(i);
             }
           }}
         />
@@ -2203,13 +2552,13 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
       )}
 
       {/* Panel de puntaje en tiempo real */}
-      <PanelPuntaje exp={exp} />
+      <PanelPuntaje exp={exp} criterios={criteriosEscalafon} />
 
       {paso === 0 && <PasoDatos exp={exp} set={set} errores={errores} />}
       {paso === 1 && <PasoFormacion exp={exp} set={set} bit={bit} onPendingChange={setFormPendiente} />}
-      {paso === 2 && <PasoExperiencia exp={exp} set={set} bit={bit} onPendingChange={setFormPendiente} />}
-      {paso === 3 && <PasoProductividad exp={exp} set={set} bit={bit} onPendingChange={setFormPendiente} />}
-      {paso === 4 && <PasoResumen exp={exp} set={set} />}
+      {paso === 2 && <PasoExperiencia exp={exp} set={set} bit={bit} onPendingChange={setFormPendiente} criterios={criteriosEscalafon} />}
+      {paso === 3 && <PasoProductividad exp={exp} set={set} bit={bit} onPendingChange={setFormPendiente} criterios={criteriosEscalafon} />}
+      {paso === 4 && <PasoResumen exp={exp} set={set} criterios={criteriosEscalafon} />}
 
       {/* Barra de acciones */}
       <div className="sticky bottom-0 -mx-4 flex items-center justify-between gap-3 border-t border-border-soft bg-surface/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
@@ -2233,12 +2582,7 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
                   setDestinoPendiente(anterior);
                   return;
                 }
-                setExp((prev) => ({
-                  ...prev,
-                  pasosCompletados: Array.from(new Set([...(prev.pasosCompletados ?? []), anterior])).sort(),
-                }));
-                setPaso(anterior);
-                window.scrollTo({ top: 0, behavior: "smooth" });
+                irAPaso(anterior);
               }}
             >
               <ChevronLeft className="size-4" /> Anterior
@@ -2256,7 +2600,7 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
               <CheckCircle2 className="size-4" /> Guardado
             </span>
           )}
-          <Button variant="outline" disabled={guardando} onClick={guardarBorrador}>Guardar borrador</Button>
+          <Button variant="outline" disabled={guardando} onClick={() => void guardarBorrador()}>Guardar borrador</Button>
           {paso < 4 ? (
             <Button onClick={siguiente}>Siguiente <ChevronRight className="size-4" /></Button>
           ) : (
@@ -2294,9 +2638,9 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
             <p className="text-[13px] text-text-secondary">
               El expediente quedará guardado y podrá editarse posteriormente desde «Valoraciones completadas». Se conservará la versión de reglas {exp.reglasVersion} utilizada en el cálculo.
             </p>
-            {r.experiencia.hayExceso && (
-              <InlineAlert tone="warning">
-                Hay experiencias simultáneas que superan {HORAS_MAX_SEMANALES} h/semana. Se conservan todas; el reconocimiento se limitó en los periodos coincidentes.
+            {r.experiencia.detalle.some((d) => d.simultanea) && (
+              <InlineAlert tone="info">
+                {CRITERIO_SIMULTANEIDAD}
               </InlineAlert>
             )}
           </div>
@@ -2324,9 +2668,7 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
                 setDestinoPendiente(null);
                 if (destino === "salir") onSalir();
                 else if (typeof destino === "number") {
-                  setPaso(destino);
-                  setMaxPaso((m) => Math.max(m, destino));
-                  window.scrollTo({ top: 0, behavior: "smooth" });
+                  irAPaso(destino, paso === 0);
                 }
               }}
             >

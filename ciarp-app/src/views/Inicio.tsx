@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { GraduationCap, Landmark, Plus, Search, ShieldCheck, X, Pencil } from "lucide-react";
 import { descargarDocumento } from "../lib/pdf";
+import { etiquetaCategoria } from "../lib/rules";
 import { Button, Card, Drawer, EmptyState, Field, Input, Select, StatusBadge } from "../components/ui";
 import {
   fmtFecha,
@@ -13,7 +14,7 @@ import {
 } from "../lib/store";
 
 const POR_PAGINA = 10;
-const SEDES = ["Todas", "Sede Calle 100", "Sede Cajicá"] as const;
+const SEDES = ["Todas", "Sede Calle 100", "Sede Cajicá", "Sede Medicina"] as const;
 const FACULTADES_LISTA = [
   "Facultad de Ingeniería",
   "Facultad de Medicina",
@@ -124,37 +125,26 @@ function AdminEditDocente({
             <option value="">Seleccione…</option>
             <option>Sede Calle 100</option>
             <option>Sede Cajicá</option>
+            <option>Sede Medicina</option>
           </Select>
         </Field>
         <Field label="Dedicación">
           <Select
-            value={d.dedicacion}
+            value={d.dedicacion === "Horas semanales" ? "" : d.dedicacion}
             onChange={(e) => {
               const valor = e.target.value as Expediente["docente"]["dedicacion"];
               setD({
                 ...d,
                 dedicacion: valor,
-                horasDedicacion: valor === "Horas semanales" ? d.horasDedicacion : undefined,
+                horasDedicacion: undefined,
               });
             }}
           >
             <option value="">Seleccione…</option>
             <option>Tiempo completo</option>
             <option>Medio tiempo</option>
-            <option>Horas semanales</option>
           </Select>
         </Field>
-        {d.dedicacion === "Horas semanales" && (
-          <Field label="Horas semanales de dedicación">
-            <Input
-              type="number"
-              min={1}
-              value={d.horasDedicacion ?? ""}
-              onChange={(e) => setD({ ...d, horasDedicacion: e.target.value })}
-              placeholder="Ej. 24"
-            />
-          </Field>
-        )}
       </div>
       <div className="flex gap-2">
         <Button variant="tertiary" onClick={onCancelar} className="flex-1">Cancelar</Button>
@@ -175,10 +165,10 @@ function DetalleDrawer({
   onClose: () => void;
   onContinuar: (id: string) => void;
 }) {
-  const { usuario, upsert, guardar: guardarExpediente } = useStore();
+  const { usuario, upsert, guardar: guardarExpediente, criteriosEscalafon } = useStore();
   const esAdmin = usuario.rol === "Administrador";
   const esDigitador = usuario.rol === "Digitador";
-  const r = resumenPuntaje(exp);
+  const r = resumenPuntaje(exp, criteriosEscalafon);
   const [tab, setTab] = useState<"info" | "auditoria" | "editar">("info");
 
   const handleGuardarAdmin = async (updated: Expediente) => {
@@ -229,7 +219,7 @@ function DetalleDrawer({
                   ["Sede", exp.docente.sede || "—"],
                   ["Tipo de vinculación", "Docente de planta"],
                   ["Dedicación", exp.docente.dedicacion || "—"],
-                  ["Categoría calculada", r.categoriaCalculada],
+                  ["Categoría calculada", etiquetaCategoria(r.categoriaCalculada)],
                   ["Fecha de creación", fmtFecha(exp.creado)],
                 ].map(([k, v]) => (
                   <div key={k} className="flex justify-between border-b border-border-soft pb-2">
@@ -268,10 +258,10 @@ function DetalleDrawer({
               </section>
             )}
             <div className="flex flex-col gap-2 border-t border-border-soft pt-4">
-              <Button variant="outline" onClick={() => descargarDocumento(exp, "th")}>
+              <Button variant="outline" onClick={() => descargarDocumento(exp, "th", criteriosEscalafon)}>
                 <Landmark className="size-[16px]" /> Expediente para Talento Humano
               </Button>
-              <Button variant="outline" onClick={() => descargarDocumento(exp, "profesor")}>
+              <Button variant="outline" onClick={() => descargarDocumento(exp, "profesor", criteriosEscalafon)}>
                 <GraduationCap className="size-[16px]" /> Valoración para el profesor
               </Button>
               <p className="text-[11px] text-text-secondary">
@@ -318,7 +308,7 @@ export function Inicio({
   onNueva: () => void;
   onContinuar: (id: string) => void;
 }) {
-  const { expedientes, usuario } = useStore();
+  const { expedientes, usuario, criteriosEscalafon } = useStore();
   const esDigitador = usuario.rol === "Digitador";
   const esAdmin = usuario.rol === "Administrador";
 
@@ -362,11 +352,11 @@ export function Inicio({
     });
     arr = [...arr].sort((a, b) => {
       if (orden === "nombre") return a.docente.nombre.localeCompare(b.docente.nombre);
-      if (orden === "puntaje") return resumenPuntaje(b).total - resumenPuntaje(a).total;
+      if (orden === "puntaje") return resumenPuntaje(b, criteriosEscalafon).total - resumenPuntaje(a, criteriosEscalafon).total;
       return b.creado.localeCompare(a.creado);
     });
     return arr;
-  }, [expedientes, q, filtroSede, filtroFacultad, filtroDedicacion, filtroFechaDesde, filtroFechaHasta, orden]);
+  }, [expedientes, q, filtroSede, filtroFacultad, filtroDedicacion, filtroFechaDesde, filtroFechaHasta, orden, criteriosEscalafon]);
 
   const totalPag = Math.max(1, Math.ceil(filtrados.length / POR_PAGINA));
   const pag = Math.min(pagina, totalPag);
@@ -493,7 +483,7 @@ export function Inicio({
               </thead>
               <tbody>
                 {visibles.map((e) => {
-                  const total = resumenPuntaje(e).total;
+                  const total = resumenPuntaje(e, criteriosEscalafon).total;
                   return (
                     <tr key={e.id} className="h-14 border-b border-border-soft last:border-0 hover:bg-bg/50">
                       <td className="px-4 py-3 font-medium text-text-primary">

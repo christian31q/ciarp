@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Lock } from "lucide-react";
+import { Lock, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
 import {
   Button,
   Card,
@@ -7,34 +7,56 @@ import {
   InlineAlert,
   Input,
   PasswordInput,
+  Select,
   Tabs,
+  Textarea,
 } from "../components/ui";
 import { useStore } from "../lib/store";
 import { cambiarContrasena } from "../lib/auth";
 import {
+  CATEGORIAS,
   PARAMS,
   PUNTOS_CATEGORIA,
   PUNTOS_FORMACION,
   TOPE_PRODUCTIVIDAD,
+  type Categoria,
 } from "../lib/rules";
+import {
+  DEFAULT_CRITERIOS_ESCALAFON,
+  TIPOS_CONDICION_LABELS,
+  type ConfigCategoriaEscalafon,
+  type CriterioEscalafonItem,
+  type TipoCondicion,
+} from "../lib/escalafon";
 
-const TABS = ["Perfil", "Seguridad", "Parámetros de valoración"];
+const BASE_TABS = ["Perfil", "Seguridad", "Parámetros de valoración"];
 const MIN_LONGITUD = 12;
 
 export function Configuracion({ tabInicial = "Perfil" }: { tabInicial?: string }) {
-  const { usuario } = useStore();
-  const [tab, setTab] = useState(tabInicial);
+  const { usuario, criteriosEscalafon, guardarCriteriosEscalafon } = useStore();
+  const esAdmin = usuario.rol === "Administrador";
+  const tabs = esAdmin ? [...BASE_TABS, "Criterios de escalafón"] : BASE_TABS;
+  const [tab, setTab] = useState(
+    tabs.includes(tabInicial) ? tabInicial : "Perfil",
+  );
 
   return (
     <div className="flex flex-col gap-5">
       <Card className="overflow-hidden">
         <div className="px-5 pt-2">
-          <Tabs tabs={TABS} active={tab} onChange={setTab} />
+          <Tabs tabs={tabs} active={tab} onChange={setTab} />
         </div>
         <div className="p-5 md:p-6">
           {tab === "Perfil" && <Perfil usuario={usuario} />}
           {tab === "Seguridad" && <Seguridad />}
           {tab === "Parámetros de valoración" && <Parametros />}
+          {tab === "Criterios de escalafón" && esAdmin && (
+            <CriteriosEscalafonAdmin
+              key={JSON.stringify(criteriosEscalafon)}
+              inicial={criteriosEscalafon}
+              onGuardar={guardarCriteriosEscalafon}
+            />
+          )}
         </div>
       </Card>
     </div>
@@ -156,6 +178,7 @@ function Parametros() {
   const filas = [
     { a: "Título de pregrado", v: PUNTOS_FORMACION.pregrado },
     { a: "Máximo posgrados", v: PUNTOS_FORMACION.maxPosgradoGeneral },
+    { a: "Categoría · Profesor Auxiliar", v: PUNTOS_CATEGORIA["Profesor Auxiliar"] },
     { a: "Categoría · Profesor Asistente", v: PUNTOS_CATEGORIA["Profesor Asistente"] },
     { a: "Categoría · Profesor Asociado", v: PUNTOS_CATEGORIA["Profesor Asociado"] },
     { a: "Categoría · Profesor Titular", v: PUNTOS_CATEGORIA["Profesor Titular"] },
@@ -190,6 +213,249 @@ function Parametros() {
             ))}
           </tbody>
         </table>
+      </div>
+    </div>
+  );
+}
+
+const TIPOS_NUMERICOS = new Set<TipoCondicion>([
+  "exp_docencia_direccion",
+  "exp_profesional",
+  "exp_investigacion",
+  "exp_total",
+  "productividad_min",
+]);
+
+function CriteriosEscalafonAdmin({
+  inicial,
+  onGuardar,
+}: {
+  inicial: ConfigCategoriaEscalafon[];
+  onGuardar: (criterios: ConfigCategoriaEscalafon[]) => Promise<ConfigCategoriaEscalafon[]>;
+}) {
+  const [configs, setConfigs] = useState<ConfigCategoriaEscalafon[]>(() =>
+    structuredClone(inicial),
+  );
+  const [catActiva, setCatActiva] = useState<Categoria>("Profesor Auxiliar");
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState("");
+  const [ok, setOk] = useState(false);
+
+  const actual = configs.find((c) => c.categoria === catActiva) ?? configs[0];
+
+  const mutarActual = (fn: (cfg: ConfigCategoriaEscalafon) => ConfigCategoriaEscalafon) => {
+    setConfigs((prev) =>
+      prev.map((c) => (c.categoria === actual.categoria ? fn(c) : c)),
+    );
+    setOk(false);
+    setError("");
+  };
+
+  const actualizarCriterio = (id: string, patch: Partial<CriterioEscalafonItem>) => {
+    mutarActual((cfg) => ({
+      ...cfg,
+      criterios: cfg.criterios.map((cr) => (cr.id === id ? { ...cr, ...patch } : cr)),
+    }));
+  };
+
+  const eliminarCriterio = (id: string) => {
+    mutarActual((cfg) => ({
+      ...cfg,
+      criterios: cfg.criterios.filter((cr) => cr.id !== id),
+    }));
+  };
+
+  const agregarCriterio = () => {
+    const id = `crit-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const nuevo: CriterioEscalafonItem = {
+      id,
+      descripcion: "Nuevo criterio de evaluación",
+      tipo: "exp_total",
+      minimo: 1,
+      activo: true,
+    };
+    mutarActual((cfg) => ({ ...cfg, criterios: [...cfg.criterios, nuevo] }));
+  };
+
+  const guardar = async () => {
+    setGuardando(true);
+    setError("");
+    setOk(false);
+    try {
+      const saved = await onGuardar(configs);
+      setConfigs(structuredClone(saved));
+      setOk(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No fue posible guardar los criterios.");
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  const restablecer = () => {
+    setConfigs(structuredClone(DEFAULT_CRITERIOS_ESCALAFON));
+    setOk(false);
+    setError("");
+  };
+
+  return (
+    <div className="flex flex-col gap-5">
+      <InlineAlert tone="info">
+        Configura los criterios evaluados automáticamente en la lista de chequeo del Paso 3 (Experiencia calificada). Los cambios aplican en tiempo real a todas las valoraciones.
+      </InlineAlert>
+
+      <div className="flex flex-wrap gap-2">
+        {CATEGORIAS.map((cat) => (
+          <button
+            key={cat}
+            type="button"
+            onClick={() => setCatActiva(cat)}
+            className={`rounded-[8px] border px-3.5 py-2 text-[13px] font-semibold transition-colors ${
+              actual.categoria === cat
+                ? "border-navy bg-navy text-white"
+                : "border-border-soft bg-surface text-navy hover:bg-navy/5"
+            }`}
+          >
+            {cat}
+          </button>
+        ))}
+      </div>
+
+      {actual && (
+        <div className="flex flex-col gap-4 rounded-[10px] border border-border-soft p-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <Field label="Artículo / referencia normativa" required>
+              <Input
+                value={actual.articulo}
+                onChange={(e) => mutarActual((c) => ({ ...c, articulo: e.target.value }))}
+              />
+            </Field>
+            <Field label="Descripción de la categoría">
+              <Input
+                value={actual.descripcion}
+                onChange={(e) => mutarActual((c) => ({ ...c, descripcion: e.target.value }))}
+              />
+            </Field>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-border-soft pt-3">
+            <h3 className="text-[14px] font-semibold text-navy">
+              Criterios de {actual.categoria} ({actual.criterios.length})
+            </h3>
+            <Button type="button" variant="outline" onClick={agregarCriterio}>
+              <Plus className="size-4" /> Añadir criterio
+            </Button>
+          </div>
+
+          <div className="flex flex-col gap-3">
+            {actual.criterios.map((cr) => {
+              const esNum = TIPOS_NUMERICOS.has(cr.tipo);
+              return (
+                <div
+                  key={cr.id}
+                  className="flex flex-col gap-3 rounded-[8px] border border-border-soft bg-bg/50 p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-[13px] font-medium text-navy">
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-navy"
+                        checked={cr.activo}
+                        onChange={(e) => actualizarCriterio(cr.id, { activo: e.target.checked })}
+                      />
+                      Criterio activo
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => eliminarCriterio(cr.id)}
+                      className="inline-flex items-center gap-1 text-[12px] font-semibold text-error hover:underline"
+                    >
+                      <Trash2 className="size-3.5" /> Eliminar
+                    </button>
+                  </div>
+
+                  <Field label="Descripción del requisito" required>
+                    <Textarea
+                      value={cr.descripcion}
+                      onChange={(e) =>
+                        actualizarCriterio(cr.id, { descripcion: e.target.value })
+                      }
+                      className="min-h-16"
+                    />
+                  </Field>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                    <Field label="Regla de evaluación">
+                      <Select
+                        value={cr.tipo}
+                        onChange={(e) => {
+                          const tipo = e.target.value as TipoCondicion;
+                          actualizarCriterio(cr.id, {
+                            tipo,
+                            minimo: TIPOS_NUMERICOS.has(tipo) ? (cr.minimo ?? 1) : undefined,
+                          });
+                        }}
+                      >
+                        {Object.entries(TIPOS_CONDICION_LABELS).map(([k, label]) => (
+                          <option key={k} value={k}>
+                            {label}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+
+                    {esNum && (
+                      <Field label="Mínimo requerido">
+                        <Input
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={cr.minimo ?? 1}
+                          onChange={(e) =>
+                            actualizarCriterio(cr.id, {
+                              minimo: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                        />
+                      </Field>
+                    )}
+
+                    <Field
+                      label="Grupo alternativo (opcional)"
+                      hint="Ítems con igual nombre operan con lógica O (basta cumplir 1)."
+                    >
+                      <Input
+                        value={cr.grupoAlternativo ?? ""}
+                        placeholder="Ej. experiencia_auxiliar"
+                        onChange={(e) =>
+                          actualizarCriterio(cr.id, {
+                            grupoAlternativo: e.target.value || undefined,
+                          })
+                        }
+                      />
+                    </Field>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {ok && (
+        <InlineAlert tone="success">
+          Criterios de escalafón guardados correctamente en la base de datos.
+        </InlineAlert>
+      )}
+
+      <div className="flex flex-wrap justify-between gap-3">
+        <Button type="button" variant="outline" onClick={restablecer}>
+          <RotateCcw className="size-4" /> Restablecer valores por defecto
+        </Button>
+        <Button type="button" variant="secondary" loading={guardando} onClick={guardar}>
+          <Save className="size-4" /> {guardando ? "Guardando..." : "Guardar criterios"}
+        </Button>
       </div>
     </div>
   );
