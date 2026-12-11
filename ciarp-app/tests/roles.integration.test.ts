@@ -659,3 +659,51 @@ describe("restablecimiento de contraseña", () => {
     expect(res.status).toBeGreaterThanOrEqual(400);
   });
 });
+
+describe("criterios de escalafón (CRUD Administrador)", () => {
+  it("requiere sesión para consultar y solo permite al Administrador modificarlos", async () => {
+    const criteriosRoute = await import("@/app/api/criterios-escalafon/route");
+    const { DEFAULT_CRITERIOS_ESCALAFON } = await import("@/src/lib/escalafon");
+
+    const sinSesion = await criteriosRoute.GET(peticion("/api/criterios-escalafon"));
+    expect(sinSesion.status).toBe(401);
+
+    const { cookie: cookieDig } = await iniciarSesion("dig.a@test.co");
+    const { cookie: cookieAdmin } = await iniciarSesion("admin.same@test.co");
+
+    const getOk = await criteriosRoute.GET(
+      peticion("/api/criterios-escalafon", { cookie: cookieDig }),
+    );
+    expect(getOk.status).toBe(200);
+
+    const putDig = await criteriosRoute.PUT(
+      peticion("/api/criterios-escalafon", {
+        method: "PUT",
+        cookie: cookieDig,
+        body: { criterios: DEFAULT_CRITERIOS_ESCALAFON },
+      }),
+    );
+    expect(putDig.status).toBe(403);
+
+    const custom = structuredClone(DEFAULT_CRITERIOS_ESCALAFON);
+    custom[0].articulo = "Artículo 42 (modificado)";
+    const putAdmin = await criteriosRoute.PUT(
+      peticion("/api/criterios-escalafon", {
+        method: "PUT",
+        cookie: cookieAdmin,
+        body: { criterios: custom },
+      }),
+    );
+    expect(putAdmin.status).toBe(200);
+
+    const getDespues = await criteriosRoute.GET(
+      peticion("/api/criterios-escalafon", { cookie: cookieDig }),
+    );
+    const data = (await getDespues.json()) as {
+      criterios: { articulo: string }[];
+      personalizado: boolean;
+    };
+    expect(data.personalizado).toBe(true);
+    expect(data.criterios[0].articulo).toBe("Artículo 42 (modificado)");
+  });
+});

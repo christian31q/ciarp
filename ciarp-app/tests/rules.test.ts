@@ -74,31 +74,47 @@ describe("motorExperiencia", () => {
     expect(r.detalle[0].puntos).toBe(3); // 1 año × (20/40) × 6
   });
 
-  it("reparte proporcionalmente el tope entre experiencias simultáneas", () => {
+  it("reconoce el 100 % a la experiencia de mayor puntaje en tramos simultáneos", () => {
     const regs: ExpIntervalo[] = [
-      { id: "a", ...unAnio, horas: 30, nivel: "Investigación" },
-      { id: "b", ...unAnio, horas: 30, nivel: "Investigación" },
+      { id: "a", ...unAnio, horas: 40, nivel: "Investigación" }, // 6 pts/año
+      { id: "b", ...unAnio, horas: 40, nivel: "Docencia universitaria" }, // 4 pts/año
+      { id: "c", ...unAnio, horas: 40, nivel: "Profesional calificada (no docente)" }, // 3 pts/año
     ];
     const r = motorExperiencia(regs, Infinity);
 
-    // 60 h registradas → cada una reconoce 20 h (30 × 40/60).
-    expect(r.hayExceso).toBe(true);
-    expect(r.detalle.find((d) => d.id === "a")!.horasReconocidas).toBe(20);
-    expect(r.detalle.find((d) => d.id === "b")!.horasReconocidas).toBe(20);
-    expect(r.detalle.every((d) => d.simultanea)).toBe(true);
-    expect(r.sinTope).toBe(6); // 3 + 3 puntos
-    expect(r.simultaneos).toHaveLength(1);
-    expect(r.simultaneos[0].horasRegistradas).toBe(60);
-    expect(r.simultaneos[0].horasReconocidas).toBe(40);
+    const detA = r.detalle.find((d) => d.id === "a")!;
+    const detB = r.detalle.find((d) => d.id === "b")!;
+    const detC = r.detalle.find((d) => d.id === "c")!;
+
+    expect(detA.puntos).toBe(6);
+    expect(detA.descartadaPorSimultaneidad).toBe(false);
+    expect(detB.puntos).toBe(0);
+    expect(detB.descartadaPorSimultaneidad).toBe(true);
+    expect(detC.puntos).toBe(0);
+    expect(detC.descartadaPorSimultaneidad).toBe(true);
+    expect(r.sinTope).toBe(6);
   });
 
-  it("no excluye ninguna experiencia simultánea del cálculo", () => {
-    const regs: ExpIntervalo[] = [
-      { id: "a", ...unAnio, horas: 40, nivel: "Docencia universitaria" },
-      { id: "b", ...unAnio, horas: 40, nivel: "Docencia universitaria" },
-    ];
-    const r = motorExperiencia(regs, Infinity);
-    expect(r.detalle.every((d) => d.puntos > 0)).toBe(true);
+  it("marca en naranja y excluye tramos anteriores al grado del pregrado", () => {
+    const r = motorExperiencia(
+      [{ id: "a", inicio: "2020-01-01", fin: "2021-12-31", horas: 40, nivel: "Docencia universitaria" }],
+      Infinity,
+      { fechaGrado: "2021-01-01", fechaHabilitante: "2021-01-01", esIngenieria: false },
+    );
+    expect(r.detalle[0].estadoFecha).toBe("antes_pregrado");
+    expect(r.detalle[0].puntos).toBe(4); // solo 2021-01-01..2021-12-31
+    expect(r.detalle[0].diasReconocidos).toBe(365);
+  });
+
+  it("marca en rojo y excluye experiencias en Ingeniería entre grado y matrícula profesional", () => {
+    const r = motorExperiencia(
+      [{ id: "a", inicio: "2020-02-01", fin: "2020-11-30", horas: 40, nivel: "Profesional calificada (no docente)" }],
+      Infinity,
+      { fechaGrado: "2020-01-01", fechaHabilitante: "2021-01-01", esIngenieria: true },
+    );
+    expect(r.detalle[0].estadoFecha).toBe("antes_matricula");
+    expect(r.detalle[0].puntos).toBe(0);
+    expect(r.detalle[0].diasReconocidos).toBe(0);
   });
 
   it("aplica el tope por categoría sin alterar el cálculo bruto", () => {
@@ -141,9 +157,7 @@ describe("calcularCategoriaAutomatica", () => {
     expect(calcularCategoriaAutomatica(maestria, 20)).toBe("Profesor Asistente");
   });
 
-  it("solo pregrado → Instructor", () => {
-    expect(calcularCategoriaAutomatica(pregrado, 20)).toBe(
-      "Instructor Asistente / Profesor Auxiliar",
-    );
+  it("solo pregrado → Profesor Auxiliar", () => {
+    expect(calcularCategoriaAutomatica(pregrado, 20)).toBe("Profesor Auxiliar");
   });
 });

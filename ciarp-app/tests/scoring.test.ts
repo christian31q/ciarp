@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   expedienteVigente,
+  motorFormacion,
   nuevoExpediente,
   puntajeFormacion,
   puntajeProductividad,
   puntajeProducto,
+  requiereMatricula,
   resumenPuntaje,
+  type Experiencia,
   type Formacion,
   type Producto,
 } from "@/src/lib/store";
@@ -49,12 +52,71 @@ describe("puntajeFormacion (motor de combinaciones)", () => {
     ).toBe(183);
   });
 
-  it("solo reconoce el pregrado de mayor puntaje", () => {
-    const dos = puntajeFormacion([
-      formacion({ nivel: "Pregrado" }),
-      formacion({ nivel: "Pregrado", tipoPregrado: "Medicina Humana" }),
+  it("solo reconoce la diferencia al agregar un segundo pregrado de mayor puntaje", () => {
+    const dos = motorFormacion([
+      formacion({ id: "p1", nivel: "Pregrado", fechaGrado: "2007-03-01" }), // 178
+      formacion({ id: "p2", nivel: "Pregrado", fechaGrado: "2022-06-08" }), // 178 -> 0
+      formacion({ id: "p3", nivel: "Pregrado", tipoPregrado: "Medicina Humana", fechaGrado: "2023-06-05" }), // 183 -> +5
     ]);
-    expect(dos).toBe(183);
+    expect(dos.pregrado.reconocido).toBe(183);
+    expect(dos.desglose.find((d) => d.id === "p1")?.reconocido).toBe(178);
+    expect(dos.desglose.find((d) => d.id === "p2")?.reconocido).toBe(0);
+    expect(dos.desglose.find((d) => d.id === "p3")?.reconocido).toBe(5);
+  });
+
+  it("asigna 178 puntos al Pregrado en Ingeniería y exige matrícula profesional", () => {
+    const ing = formacion({ nivel: "Pregrado", tipoPregrado: "Pregrado en Ingeniería", titulo: "Sistemas" });
+    expect(puntajeFormacion([ing])).toBe(178);
+    expect(requiereMatricula(ing)).toBe(true);
+  });
+
+  it("evalúa posgrados estrictamente en orden cronológico (ejemplo del feedback PDF)", () => {
+    const res = motorFormacion([
+      formacion({ id: "esp", nivel: "Especialización", aniosDuracion: 2, fechaGrado: "2023-05-19" }), // 20
+      formacion({
+        id: "clin",
+        nivel: "Especialización",
+        esEspecializacionClinica: true,
+        aniosDuracion: 3,
+        fechaGrado: "2024-11-05",
+      }), // 45 (acum 65/75)
+      formacion({ id: "mae", nivel: "Maestría", fechaGrado: "2025-04-28" }), // 0 porque tope maestría (60) ya fue superado
+    ]);
+    expect(res.posgradoReconocido).toBe(65);
+    expect(res.desglose.find((d) => d.id === "esp")?.reconocido).toBe(20);
+    expect(res.desglose.find((d) => d.id === "clin")?.reconocido).toBe(45);
+    expect(res.desglose.find((d) => d.id === "mae")?.reconocido).toBe(0);
+
+    const resClinica2 = motorFormacion([
+      formacion({ id: "esp", nivel: "Especialización", aniosDuracion: 2, fechaGrado: "2023-05-19" }), // 20
+      formacion({
+        id: "clin1",
+        nivel: "Especialización",
+        esEspecializacionClinica: true,
+        aniosDuracion: 3,
+        fechaGrado: "2024-11-05",
+      }), // 45
+      formacion({
+        id: "clin2",
+        nivel: "Especialización",
+        esEspecializacionClinica: true,
+        aniosDuracion: 2,
+        fechaGrado: "2025-04-28",
+      }), // 30 -> 10 hasta completar 75
+    ]);
+    expect(resClinica2.posgradoReconocido).toBe(75);
+    expect(resClinica2.desglose.find((d) => d.id === "clin2")?.reconocido).toBe(10);
+  });
+
+  it("solo puntúa el primer doctorado; el segundo recibe 0 puntos", () => {
+    const res = motorFormacion([
+      formacion({ id: "mae", nivel: "Maestría", fechaGrado: "2020-01-01" }), // 40
+      formacion({ id: "doc1", nivel: "Doctorado", fechaGrado: "2022-01-01" }), // 80
+      formacion({ id: "doc2", nivel: "Doctorado", fechaGrado: "2024-01-01" }), // 0
+    ]);
+    expect(res.desglose.find((d) => d.id === "doc1")?.reconocido).toBe(80);
+    expect(res.desglose.find((d) => d.id === "doc2")?.reconocido).toBe(0);
+    expect(res.posgradoReconocido).toBe(120);
   });
 
   it("asigna 40 puntos a una maestría", () => {
@@ -195,7 +257,7 @@ describe("puntajeProductividad", () => {
     const productos = Array.from({ length: 10 }, () =>
       producto({ subtipo: "Patente" }),
     );
-    const r = puntajeProductividad(productos, "Instructor Asistente / Profesor Auxiliar");
+    const r = puntajeProductividad(productos, "Profesor Auxiliar");
     expect(r.sinTope).toBe(250);
     expect(r.valor).toBe(80);
     expect(r.tope).toBe(80);
@@ -219,29 +281,40 @@ describe("expedienteVigente / resumenPuntaje", () => {
     expect(expedienteVigente(e).formacion).toHaveLength(1);
   });
 
-  it("parte de los puntos de categoría de un expediente vacío", () => {
-    // Un expediente sin datos ya ubica al docente en la categoría más baja
-    // (Instructor Asistente / Profesor Auxiliar = 37 puntos).
+  it("inicia un expediente vacío en 0.00 pts y categoría No asignado", () => {
     const r = resumenPuntaje(nuevoExpediente());
     expect(r.formacion).toBe(0);
-    expect(r.categoria).toBe(37);
-    expect(r.categoriaCalculada).toBe("Instructor Asistente / Profesor Auxiliar");
+    expect(r.categoria).toBe(0);
+    expect(r.categoriaCalculada).toBe("");
     expect(r.experiencia.valor).toBe(0);
     expect(r.productividad.valor).toBe(0);
-    expect(r.total).toBe(37);
+    expect(r.total).toBe(0);
   });
 
-  it("suma formación, categoría, experiencia y productividad vigentes", () => {
+  it("asigna Profesor Auxiliar (37 pts) cuando cumple Art. 42 y suma todos los componentes", () => {
+    const expDoc: Experiencia = {
+      id: "e1",
+      entidad: "UMNG",
+      nivel: "Docencia universitaria",
+      vinculo: "Planta",
+      dedicacion: "Tiempo completo",
+      horas: "40",
+      inicio: "2022-01-01",
+      fin: "2022-12-31",
+    };
     const e = {
       ...nuevoExpediente(),
-      formacion: [formacion({ nivel: "Pregrado" })],
+      formacion: [formacion({ nivel: "Pregrado", fechaGrado: "2020-01-01" })],
+      experiencia: [expDoc],
       productividad: [producto({ subtipo: "Patente" })],
     };
     const r = resumenPuntaje(e);
     expect(r.formacion).toBe(178);
+    expect(r.categoriaCalculada).toBe("Profesor Auxiliar");
     expect(r.categoria).toBe(37);
+    expect(r.experiencia.valor).toBe(4);
     expect(r.productividad.valor).toBe(25);
-    expect(r.total).toBe(240);
+    expect(r.total).toBe(244);
   });
 
   it("no cuenta registros reemplazados en el total", () => {
