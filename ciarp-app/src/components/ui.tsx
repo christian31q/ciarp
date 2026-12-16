@@ -35,21 +35,30 @@ const variantCls: Record<Variant, string> = {
     "bg-error text-white hover:brightness-95 active:brightness-90 disabled:bg-disabled disabled:text-text-secondary",
 };
 
+type ButtonSize = "md" | "sm";
+
+const sizeCls: Record<ButtonSize, string> = {
+  md: "min-h-[44px] gap-2 px-4 text-[14px] leading-5",
+  sm: "min-h-[30px] gap-1.5 px-2.5 py-1 text-[12px] leading-4",
+};
+
 export function Button({
   variant = "primary",
+  size = "md",
   loading,
   children,
   className = "",
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: Variant;
+  size?: ButtonSize;
   loading?: boolean;
 }) {
   return (
     <button
       {...rest}
       disabled={rest.disabled || loading}
-      className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[8px] px-4 text-[14px] font-semibold leading-5 transition-colors disabled:cursor-not-allowed ${variantCls[variant]} ${className}`}
+      className={`inline-flex items-center justify-center rounded-[8px] font-semibold transition-colors disabled:cursor-not-allowed ${sizeCls[size]} ${variantCls[variant]} ${className}`}
     >
       {loading && <Loader2 className="size-4 animate-spin" strokeWidth={2} />}
       {children}

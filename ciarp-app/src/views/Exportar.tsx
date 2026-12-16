@@ -77,30 +77,30 @@ export function Exportar({
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-[14px]">
+            <table className="w-full min-w-[960px] text-[14px]">
               <thead>
                 <tr className="border-b border-border-soft bg-bg/60 text-left text-[12px] font-semibold uppercase tracking-wide text-text-secondary">
-                  <th className="px-4 py-3">Docente</th>
-                  <th className="px-4 py-3">Número</th>
-                  <th className="px-4 py-3">Sede</th>
-                  <th className="px-4 py-3">Dedicación</th>
-                  <th className="px-4 py-3">Fecha creación</th>
-                  <th className="px-4 py-3">Estado</th>
-                  <th className="px-4 py-3 text-right">Puntaje</th>
-                  <th className="px-4 py-3 text-right">Acción</th>
+                  <th className="px-3.5 py-2.5">Docente</th>
+                  <th className="px-3.5 py-2.5">Número</th>
+                  <th className="px-3.5 py-2.5">Sede</th>
+                  <th className="px-3.5 py-2.5">Dedicación</th>
+                  <th className="px-3.5 py-2.5">Fecha creación</th>
+                  <th className="px-3.5 py-2.5">Estado</th>
+                  <th className="px-3.5 py-2.5 text-right">Puntaje</th>
+                  <th className="px-3.5 py-2.5 text-right">Acción</th>
                 </tr>
               </thead>
               <tbody>
                 {visibles.map((e) => {
                   const res = resumenPuntaje(e, criteriosEscalafon);
                   return (
-                    <tr key={e.id} className="h-14 border-b border-border-soft last:border-0 hover:bg-bg/50">
-                      <td className="px-4 py-3 font-medium text-text-primary">{e.docente.nombre || "—"}</td>
-                      <td className="px-4 py-3 tabular-nums text-text-secondary">{e.id}</td>
-                      <td className="px-4 py-3 text-text-secondary">{e.docente.sede || "—"}</td>
-                      <td className="px-4 py-3 text-text-secondary">{e.docente.dedicacion || "—"}</td>
-                      <td className="px-4 py-3 tabular-nums text-text-secondary">{fmtFecha(e.creado)}</td>
-                      <td className="px-4 py-3">
+                    <tr key={e.id} className="border-b border-border-soft last:border-0 hover:bg-bg/50">
+                      <td className="px-3.5 py-2.5 font-medium text-text-primary">{e.docente.nombre || "—"}</td>
+                      <td className="px-3.5 py-2.5 tabular-nums text-text-secondary">{e.id}</td>
+                      <td className="px-3.5 py-2.5 text-text-secondary">{e.docente.sede || "—"}</td>
+                      <td className="px-3.5 py-2.5 text-text-secondary">{e.docente.dedicacion || "—"}</td>
+                      <td className="px-3.5 py-2.5 tabular-nums text-text-secondary">{fmtFecha(e.creado)}</td>
+                      <td className="px-3.5 py-2.5">
                         <div className="flex flex-col items-start gap-1">
                           <StatusBadge estado={e.estado} />
                           {enSegundaValoracion(e) && (
@@ -110,35 +110,49 @@ export function Exportar({
                           )}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums">
+                      <td className="px-3.5 py-2.5 text-right tabular-nums">
                         <span className="block font-semibold text-navy">{res.total.toFixed(2)} pts</span>
                         <span className="block text-[11px] text-text-secondary">{etiquetaCategoria(res.categoriaCalculada)}</span>
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-col items-end gap-1.5">
-                          <Button variant="outline" className="w-full justify-start gap-1.5 px-3 py-1.5 text-[13px]" onClick={() => descargarDocumento(e, "th", criteriosEscalafon)}>
-                            <Landmark className="size-[15px]" /> Descargar expediente para Talento Humano
-                          </Button>
-                          <Button variant="outline" className="w-full justify-start gap-1.5 px-3 py-1.5 text-[13px]" onClick={() => descargarDocumento(e, "profesor", criteriosEscalafon)}>
-                            <GraduationCap className="size-[15px]" /> Descargar valoración para el profesor
-                          </Button>
-                          <div className="flex flex-wrap justify-end gap-1">
-                            <Button variant="tertiary" className="gap-1.5 px-2 py-1 text-[12px]" onClick={() => setVerHistorial(e)}>
-                              <History className="size-[14px]" /> Historial
+                      <td className="px-3.5 py-2.5">
+                        <div className="flex flex-col items-end gap-1">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="whitespace-nowrap"
+                              title="Descargar expediente para Talento Humano"
+                              onClick={() => descargarDocumento(e, "th", criteriosEscalafon)}
+                            >
+                              <Landmark className="size-3.5 shrink-0" /> PDF Talento Humano
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="whitespace-nowrap"
+                              title="Descargar valoración para el profesor"
+                              onClick={() => descargarDocumento(e, "profesor", criteriosEscalafon)}
+                            >
+                              <GraduationCap className="size-3.5 shrink-0" /> PDF Profesor
+                            </Button>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-end gap-x-1 gap-y-0.5">
+                            <Button variant="tertiary" size="sm" className="min-h-[26px] px-2 py-0.5 text-[11.5px] whitespace-nowrap" onClick={() => setVerHistorial(e)}>
+                              <History className="size-3.5" /> Historial
                             </Button>
                             {onContinuar && (
-                              <Button variant="tertiary" className="gap-1.5 px-2 py-1 text-[12px]" onClick={() => onContinuar(e.id)}>
-                                <Pencil className="size-[14px]" /> Editar valoración
+                              <Button variant="tertiary" size="sm" className="min-h-[26px] px-2 py-0.5 text-[11.5px] whitespace-nowrap" onClick={() => onContinuar(e.id)}>
+                                <Pencil className="size-3.5" /> Editar valoración
                               </Button>
                             )}
                             {onDevolverEdicion && (
-                              <Button variant="tertiary" className="gap-1.5 px-2 py-1 text-[12px]" onClick={() => setPendingDevolver(e)}>
-                                <RotateCcw className="size-[14px]" /> Editar expediente
+                              <Button variant="tertiary" size="sm" className="min-h-[26px] px-2 py-0.5 text-[11.5px] whitespace-nowrap" onClick={() => setPendingDevolver(e)}>
+                                <RotateCcw className="size-3.5" /> Editar expediente
                               </Button>
                             )}
                             {onSegundaValoracion && (
-                              <Button variant="tertiary" className="gap-1.5 px-2 py-1 text-[12px]" onClick={() => setPendingSegunda(e)}>
-                                <History className="size-[14px]" /> Segunda valoración
+                              <Button variant="tertiary" size="sm" className="min-h-[26px] px-2 py-0.5 text-[11.5px] whitespace-nowrap" onClick={() => setPendingSegunda(e)}>
+                                <History className="size-3.5" /> Segunda valoración
                               </Button>
                             )}
                           </div>
