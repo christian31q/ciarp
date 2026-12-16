@@ -7,6 +7,7 @@ import {
   History,
   Home,
   Plus,
+  Search,
   XCircle,
 } from "lucide-react";
 import {
@@ -65,6 +66,7 @@ import {
   type TrazaRevision,
 } from "../../lib/store";
 import { type ConfigCategoriaEscalafon } from "../../lib/escalafon";
+import { normalizeDoi, type DoiMetadata } from "@/lib/doi";
 
 type BitFn = (accion: string, elemento: string, detalle?: string) => void;
 type SetFn = (fn: (e: Expediente) => Expediente) => void;
@@ -1584,25 +1586,39 @@ function FormProducto({
   const [p, setP] = useState<Producto>(
     editing
       ? { ...editing, doi: editing.doi ?? editing.issnSecundario }
-      : { id: rid(), tipo: "Artículo", nombre: "", autores: 1, requierePares: false, tipoArticulo: "Artículo completo" }
+      : { id: rid(), tipo: "Artículo", nombre: "", titulo: "", autores: 1, requierePares: false, tipoArticulo: "Artículo completo" }
   );
   // Texto del campo de autores (permite borrar y reescribir con el teclado).
   const [autoresTxt, setAutoresTxt] = useState(String(editing?.autores ?? 1));
   const [err, setErr] = useState<Record<string, string>>({});
+  const [buscandoDoi, setBuscandoDoi] = useState(false);
+  const [doiFeedback, setDoiFeedback] = useState<{ tone: "success" | "warning" | "error"; text: string } | null>(null);
+  const doiAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => doiAbortRef.current?.abort(), []);
   usePendiente(p, onPendingChange);
-  const dup = existentes.some(
-    (x) => x.id !== p.id && x.nombre.trim().toLowerCase() === p.nombre.trim().toLowerCase() && p.nombre.trim()
-  );
+
+  const tituloActual = p.tipo === "Artículo" ? (p.titulo ?? "").trim() : p.nombre.trim();
+  const doiActualNorm = normalizeDoi(p.doi ?? "").toLowerCase();
+  const dup = existentes.some((x) => {
+    if (x.id === p.id) return false;
+    const doiExistente = normalizeDoi(x.doi ?? x.issnSecundario ?? "").toLowerCase();
+    if (doiActualNorm && doiExistente && doiActualNorm === doiExistente) return true;
+    const tituloExistente = (x.titulo?.trim() || x.nombre).trim().toLowerCase();
+    return Boolean(tituloActual && tituloExistente === tituloActual.toLowerCase());
+  });
 
   const esVideo = p.tipo === "Video / producción cinematográfica / fonográfica";
   const esObra = p.tipo === "Obra artística";
   const esPremio = p.tipo === "Premio";
   const usaAmbito = esVideo || esObra || esPremio;
 
-  const setTipo = (tipo: string) =>
-    setP({
-      ...p,
+  const setTipo = (tipo: string) => {
+    setP((prev) => ({
+      ...prev,
       tipo,
+      nombre: tipo === "Artículo" ? "" : (prev.titulo?.trim() || prev.nombre),
+      titulo: tipo === "Artículo" ? (prev.nombre || prev.titulo || "") : undefined,
       requierePares: REQUIERE_PARES.includes(tipo),
       conceptoPares: REQUIERE_PARES.includes(tipo) ? "Pendiente de concepto" : undefined,
       clasificacion: undefined,
@@ -1611,7 +1627,107 @@ function FormProducto({
       ambito: undefined,
       pais: undefined,
       impacto: undefined,
-    });
+    }));
+    setDoiFeedback(null);
+    setErr({});
+  };
+
+  const buscarDoi = async () => {
+    const rawDoi = p.doi?.trim() ?? "";
+    if (!rawDoi) {
+      setDoiFeedback({ tone: "warning", text: "Ingrese un DOI antes de realizar la búsqueda." });
+      return;
+    }
+
+    doiAbortRef.current?.abort();
+    const controller = new AbortController();
+    doiAbortRef.current = controller;
+    setBuscandoDoi(true);
+    setDoiFeedback(null);
+
+    try {
+      const response = await fetch(`/api/doi?doi=${encodeURIComponent(rawDoi)}`, {
+        credentials: "include",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const payload = (await response.json().catch(() => null)) as
+        | { found?: boolean; data?: DoiMetadata; reason?: string; error?: string }
+        | null;
+
+      if (controller.signal.aborted) return;
+
+      if (response.ok && payload?.found && payload.data) {
+        const meta = payload.data;
+        setP((prev) => ({
+          ...prev,
+          doi: meta.doi,
+          issnSecundario: undefined,
+          titulo: meta.titulo ?? prev.titulo,
+          nombre: meta.revista ?? prev.nombre,
+          fecha: meta.fecha ?? prev.fecha,
+          issn: meta.issn ?? prev.issn,
+          autores: meta.autores && meta.autores >= 1 ? meta.autores : prev.autores,
+        }));
+        if (meta.autores && meta.autores >= 1) {
+          setAutoresTxt(String(meta.autores));
+        }
+        setErr((prev) => {
+          const next = { ...prev };
+          if (meta.titulo) delete next.titulo;
+          if (meta.revista) delete next.nombre;
+          if (meta.fecha) delete next.fecha;
+          if (meta.autores && meta.autores >= 1) delete next.autores;
+          return next;
+        });
+
+        const completados: string[] = [];
+        if (meta.titulo) completados.push("Título del producto");
+        if (meta.revista) completados.push("Nombre de la revista");
+        if (meta.fecha) completados.push("Fecha de publicación");
+        if (meta.issn) completados.push("ISSN");
+        if (meta.autores && meta.autores >= 1) completados.push("Número de autores");
+
+        const precisionNota =
+          meta.fecha && meta.fechaPrecision && meta.fechaPrecision !== "day"
+            ? " El DOI no especificó el día exacto; verifique la fecha de publicación."
+            : "";
+
+        setDoiFeedback({
+          tone: "success",
+          text: `Información encontrada satisfactoriamente. Se autocompletaron: ${completados.join(", ")}. Verifique los datos y complete los campos faltantes.${precisionNota}`,
+        });
+        return;
+      }
+
+      if (response.status === 404 || payload?.reason === "not_found") {
+        setDoiFeedback({
+          tone: "warning",
+          text:
+            payload?.error ||
+            "No se encontró información para este DOI. Por favor, diligencie los campos manualmente.",
+        });
+        return;
+      }
+
+      setDoiFeedback({
+        tone: "warning",
+        text:
+          payload?.error ||
+          "No fue posible consultar el DOI en este momento. Puede intentar nuevamente o diligenciar los campos manualmente.",
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setDoiFeedback({
+        tone: "warning",
+        text: "No fue posible consultar el DOI en este momento. Puede intentar nuevamente o diligenciar los campos manualmente.",
+      });
+    } finally {
+      if (doiAbortRef.current === controller) {
+        setBuscandoDoi(false);
+      }
+    }
+  };
 
   // Recalcula el subtipo (clave de puntaje) según ámbito y modalidad.
   const recomponer = (next: Producto): Producto => {
@@ -1638,10 +1754,13 @@ function FormProducto({
 
   const guardar = () => {
     const e: Record<string, string> = {};
-    if (!p.nombre.trim()) e.nombre = "Requerido.";
     if (p.tipo === "Artículo") {
+      if (!p.titulo?.trim()) e.titulo = "Requerido.";
+      if (!p.nombre.trim()) e.nombre = "Requerido.";
       if (!p.clasificacion) e.clasificacion = "Requerido.";
       if (!p.fecha) e.fecha = "La fecha de publicación es obligatoria para continuar.";
+    } else {
+      if (!p.nombre.trim()) e.nombre = "Requerido.";
     }
     if (p.tipo === "Libro" && !p.subtipo) e.subtipo = "Requerido.";
     if (esObra && !p.impacto) e.impacto = "Requerido.";
@@ -1651,7 +1770,12 @@ function FormProducto({
     if (!/^\d+$/.test(autoresTxt) || Number(autoresTxt) < 1)
       e.autores = "Ingresa un número entero de autores, mínimo 1.";
     setErr(e);
-    if (Object.keys(e).length === 0) onAdd(p);
+    if (Object.keys(e).length === 0) {
+      onAdd({
+        ...p,
+        titulo: p.tipo === "Artículo" ? p.titulo?.trim() : undefined,
+      });
+    }
   };
 
   return (
@@ -1663,12 +1787,68 @@ function FormProducto({
             {TIPOS_PRODUCTO.map((t) => <option key={t}>{t}</option>)}
           </Select>
         </Field>
-        <Field label={p.tipo === "Artículo" ? "Revista" : "Nombre / producto"} required error={err.nombre}>
-          <Input value={p.nombre} error={!!err.nombre} onChange={(e) => setP({ ...p, nombre: e.target.value })} />
-        </Field>
+        {p.tipo !== "Artículo" && (
+          <Field label="Título del producto" required error={err.nombre}>
+            <Input value={p.nombre} error={!!err.nombre} onChange={(e) => setP({ ...p, nombre: e.target.value })} />
+          </Field>
+        )}
 
         {p.tipo === "Artículo" && (
           <>
+            <div className="md:col-span-2 flex flex-col gap-2">
+              <label htmlFor="producto-doi" className="text-[14px] font-semibold leading-5 text-text-primary">
+                DOI (opcional)
+              </label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  id="producto-doi"
+                  value={p.doi ?? ""}
+                  placeholder="Ej. 10.1000/xyz123 o https://doi.org/10.1000/xyz123"
+                  onChange={(e) => {
+                    setP({ ...p, doi: e.target.value, issnSecundario: undefined });
+                    if (doiFeedback) setDoiFeedback(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void buscarDoi();
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  loading={buscandoDoi}
+                  onClick={() => void buscarDoi()}
+                  className="shrink-0"
+                >
+                  <Search className="size-4" /> Buscar DOI
+                </Button>
+              </div>
+              <span className="text-[12px] leading-4 text-text-secondary">
+                Ingrese el DOI para autocompletar automáticamente los datos del artículo, o diligencie los campos manualmente.
+              </span>
+              {doiFeedback && <InlineAlert tone={doiFeedback.tone}>{doiFeedback.text}</InlineAlert>}
+            </div>
+
+            <div className="md:col-span-2">
+              <Field label="Título del producto" required error={err.titulo}>
+                <Input
+                  value={p.titulo ?? ""}
+                  error={!!err.titulo}
+                  placeholder="Ej. Análisis comparativo de modelos de optimización"
+                  onChange={(e) => setP({ ...p, titulo: e.target.value })}
+                />
+              </Field>
+            </div>
+            <Field label="Nombre de la revista" required error={err.nombre}>
+              <Input
+                value={p.nombre}
+                error={!!err.nombre}
+                placeholder="Ej. Revista Ingeniería e Investigación"
+                onChange={(e) => setP({ ...p, nombre: e.target.value })}
+              />
+            </Field>
             <Field label="Clasificación" required error={err.clasificacion}>
               <Select value={p.clasificacion ?? ""} error={!!err.clasificacion} onChange={(e) => setP({ ...p, clasificacion: e.target.value as Producto["clasificacion"] })}>
                 <option value="">Seleccione…</option>
@@ -1685,13 +1865,6 @@ function FormProducto({
             </Field>
             <Field label="ISSN">
               <Input value={p.issn ?? ""} placeholder="Ej. 1234-5678" onChange={(e) => setP({ ...p, issn: e.target.value })} />
-            </Field>
-            <Field label="DOI (opcional)">
-              <Input
-                value={p.doi ?? ""}
-                placeholder="Ej. 10.1000/xyz123"
-                onChange={(e) => setP({ ...p, doi: e.target.value, issnSecundario: undefined })}
-              />
             </Field>
           </>
         )}
@@ -1838,7 +2011,9 @@ function PasoProductividad({
   const [pendingDelete, setPendingDelete] = useState<Producto | null>(null);
   const col = useColeccion<Producto>(exp, set, bit, "productividad", "Productividad", (p) => {
     const pts = puntajeProducto(p);
-    return `${p.tipo}: "${p.nombre}" · ${p.autores} autor(es) · ${pts > 0 ? pts.toFixed(2) + " pts" : "Pendiente pares"}`;
+    const tituloMostrar = p.titulo?.trim() || p.nombre;
+    const revistaTxt = p.tipo === "Artículo" && p.titulo?.trim() && p.nombre?.trim() ? ` (${p.nombre})` : "";
+    return `${p.tipo}: "${tituloMostrar}"${revistaTxt} · ${p.autores} autor(es) · ${pts > 0 ? pts.toFixed(2) + " pts" : "Pendiente pares"}`;
   });
   const res = resumenPuntaje(exp, criterios).productividad;
 
@@ -1876,17 +2051,22 @@ function PasoProductividad({
                   const pend = p.requierePares && p.conceptoPares !== "Registrado";
                   const vig = esVigente(p);
                   const doiTxt = p.doi || p.issnSecundario;
+                  const tituloMostrar = p.titulo?.trim() || p.nombre;
+                  const revistaMeta = p.tipo === "Artículo" && p.titulo?.trim() && p.nombre?.trim() ? p.nombre : null;
                   return (
                     <li key={p.id} className="flex items-start gap-3 px-3 py-2.5">
                       <div className="min-w-0 flex-1">
-                        <span className={`block truncate text-[13px] font-medium text-text-primary ${col.segunda ? tonoTexto(p) : ""}`}>{p.nombre}</span>
+                        <span className={`block truncate text-[13px] font-medium text-text-primary ${col.segunda ? tonoTexto(p) : ""}`}>{tituloMostrar}</span>
+                        {revistaMeta && (
+                          <span className="block truncate text-[12px] text-text-secondary">{revistaMeta}</span>
+                        )}
                         <span className="block text-[11px] text-text-secondary">
                           {[
                             p.clasificacion,
                             p.fecha && fmtFecha(p.fecha),
+                            `${p.autores} autor${p.autores === 1 ? "" : "es"}`,
                             p.issn && `ISSN ${p.issn}`,
                             doiTxt && `DOI ${doiTxt}`,
-                            `${p.autores} autor${p.autores === 1 ? "" : "es"}`,
                           ].filter(Boolean).join(" · ")}
                         </span>
                         {p.observacion?.trim() && <span className="block text-[11px] italic text-text-secondary">Observación: {p.observacion}</span>}
@@ -1924,6 +2104,8 @@ function PasoProductividad({
       <Button variant="outline" onClick={() => { setEditing(null); setForm(true); }} className="self-start">
         <Plus className="size-[18px]" /> Añadir producto
       </Button>
+
+      <ChecklistEscalafon exp={exp} set={set} criterios={criterios} />
 
       <Modal
         open={form}
@@ -1973,6 +2155,7 @@ const MOTIVO_LABEL: Record<string, string> = {
   pendiente: "Pendiente de convalidación",
   "no-mejor-pregrado": "Cubierto por pregrado anterior",
   "diferencia-pregrado": "Diferencia reconocida hasta el tope máximo de pregrado (183 pts)",
+  "titulo-inferior": "Título de nivel inferior obtenido después de un posgrado superior",
   "tope-grupo": "Tope del grupo alcanzado",
   "tope-combo": "Ajuste por tope de la combinación",
   "tope-global": "Tope máximo de posgrados alcanzado",

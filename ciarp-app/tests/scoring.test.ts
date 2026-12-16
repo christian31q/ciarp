@@ -188,6 +188,82 @@ describe("puntajeFormacion (motor de combinaciones)", () => {
       ]),
     ).toBe(75);
   });
+
+  it("no otorga puntos a especialización normal posterior a especialización clínica", () => {
+    const res = motorFormacion([
+      formacion({
+        id: "clin",
+        nivel: "Especialización",
+        esEspecializacionClinica: true,
+        aniosDuracion: 3,
+        fechaGrado: "2020-06-01",
+      }),
+      formacion({
+        id: "esp",
+        nivel: "Especialización",
+        aniosDuracion: 2,
+        fechaGrado: "2023-06-01",
+      }),
+    ]);
+    expect(res.posgradoReconocido).toBe(45);
+    expect(res.desglose.find((d) => d.id === "clin")?.reconocido).toBe(45);
+    const esp = res.desglose.find((d) => d.id === "esp");
+    expect(esp?.reconocido).toBe(0);
+    expect(esp?.motivo).toBe("titulo-inferior");
+  });
+
+  it("no otorga puntos a especialización normal posterior a maestría", () => {
+    const res = motorFormacion([
+      formacion({ id: "mae", nivel: "Maestría", fechaGrado: "2020-01-01" }),
+      formacion({ id: "esp", nivel: "Especialización", aniosDuracion: 2, fechaGrado: "2023-01-01" }),
+    ]);
+    expect(res.posgradoReconocido).toBe(40);
+    expect(res.desglose.find((d) => d.id === "mae")?.reconocido).toBe(40);
+    const esp = res.desglose.find((d) => d.id === "esp");
+    expect(esp?.reconocido).toBe(0);
+    expect(esp?.motivo).toBe("titulo-inferior");
+  });
+
+  it("no otorga puntos a maestría ni especialización posteriores a un doctorado", () => {
+    const res = motorFormacion([
+      formacion({ id: "doc", nivel: "Doctorado", fechaGrado: "2020-01-01" }),
+      formacion({ id: "mae", nivel: "Maestría", fechaGrado: "2022-01-01" }),
+      formacion({ id: "esp", nivel: "Especialización", aniosDuracion: 2, fechaGrado: "2024-01-01" }),
+    ]);
+    expect(res.posgradoReconocido).toBe(120);
+    expect(res.desglose.find((d) => d.id === "doc")?.reconocido).toBe(120);
+    expect(res.desglose.find((d) => d.id === "mae")?.reconocido).toBe(0);
+    expect(res.desglose.find((d) => d.id === "mae")?.motivo).toBe("titulo-inferior");
+    expect(res.desglose.find((d) => d.id === "esp")?.reconocido).toBe(0);
+    expect(res.desglose.find((d) => d.id === "esp")?.motivo).toBe("titulo-inferior");
+  });
+
+  it("no otorga puntos a especialización clínica posterior a un doctorado", () => {
+    const res = motorFormacion([
+      formacion({ id: "doc", nivel: "Doctorado", fechaGrado: "2020-01-01" }),
+      formacion({
+        id: "clin",
+        nivel: "Especialización",
+        esEspecializacionClinica: true,
+        aniosDuracion: 3,
+        fechaGrado: "2022-01-01",
+      }),
+    ]);
+    expect(res.posgradoReconocido).toBe(120);
+    expect(res.desglose.find((d) => d.id === "doc")?.reconocido).toBe(120);
+    expect(res.desglose.find((d) => d.id === "clin")?.reconocido).toBe(0);
+    expect(res.desglose.find((d) => d.id === "clin")?.motivo).toBe("titulo-inferior");
+  });
+
+  it("evalúa maestría antes que doctorado cuando comparten la misma fecha", () => {
+    const res = motorFormacion([
+      formacion({ id: "doc", nivel: "Doctorado", fechaGrado: "2020-01-01" }),
+      formacion({ id: "mae", nivel: "Maestría", fechaGrado: "2020-01-01" }),
+    ]);
+    expect(res.desglose.find((d) => d.id === "mae")?.reconocido).toBe(40);
+    expect(res.desglose.find((d) => d.id === "doc")?.reconocido).toBe(80);
+    expect(res.posgradoReconocido).toBe(120);
+  });
 });
 
 describe("puntajeProducto", () => {

@@ -160,6 +160,11 @@ export function generarHTMLExpediente(
       const pts = puntajeProducto(p)
       const pend = p.requierePares && p.conceptoPares !== "Registrado"
       const doiTxt = p.doi || p.issnSecundario
+      const tituloMostrar = p.titulo?.trim() || p.nombre
+      const revistaLinea =
+        p.tipo === "Artículo" && p.titulo?.trim() && p.nombre?.trim()
+          ? `<br/><span>${esc(p.nombre)}</span>`
+          : ""
       const issn =
         p.tipo === "Artículo"
           ? `ISSN: ${esc(p.issn || "—")}${
@@ -169,7 +174,7 @@ export function generarHTMLExpediente(
             }`
           : "—"
       return `<tr${filaCls(p, segunda)}>
-        <td><strong>${esc(p.nombre)}</strong><br/><span class="muted">${esc(p.tipo)}${
+        <td><strong>${esc(tituloMostrar)}</strong>${revistaLinea}<br/><span class="muted">${esc(p.tipo)}${
           p.subtipo ? ` · ${esc(p.subtipo)}` : ""
         }${p.clasificacion ? ` · ${esc(p.clasificacion)}` : ""}${
           p.fecha ? ` · ${fmtFecha(p.fecha)}` : ""
@@ -205,7 +210,10 @@ export function generarHTMLExpediente(
     ) +
     obsItems(
       "Productividad",
-      exp.productividad.map((p) => ({ obs: p.observacion, ref: p.nombre })),
+      exp.productividad.map((p) => ({
+        obs: p.observacion,
+        ref: p.titulo?.trim() || p.nombre,
+      })),
     ) +
     (exp.observacionProfesor?.trim()
       ? `<h3>Observación general para el profesor</h3><p class="comment">${escMultilinea(exp.observacionProfesor.trim())}</p>`

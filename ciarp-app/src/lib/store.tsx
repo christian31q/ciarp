@@ -116,6 +116,7 @@ export interface Producto extends TrazaRevision {
   id: string;
   tipo: string;
   nombre: string;
+  titulo?: string;
   autores: number;
   observacion?: string;
   requierePares: boolean;
@@ -378,6 +379,7 @@ export type MotivoNoReconocido =
   | "pendiente"
   | "no-mejor-pregrado"
   | "diferencia-pregrado"
+  | "titulo-inferior"
   | "tope-grupo"
   | "tope-combo"
   | "tope-global"
@@ -452,7 +454,15 @@ interface WItem {
   potencial: number;
   rec: number;
   motivo: MotivoNoReconocido;
+  docConMaestria?: boolean;
 }
+
+const NIVEL_POSGRADO: Record<GrupoPosgrado, number> = {
+  espNormal: 1,
+  maestria: 2,
+  clinica: 2, // Especialización clínica equivale a Maestría
+  doctorado: 3,
+};
 
 // ---------------------------------------------------------------------------
 // MOTOR CENTRAL — única fuente de verdad del puntaje de Formación académica.
@@ -499,7 +509,12 @@ export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
   const posgradosOrdenados = reconocibles
     .map((f, idx) => ({ f, idx }))
     .filter(({ f }) => f.nivel !== "Pregrado" && f.nivel !== "")
-    .sort((a, b) => fechaMs(a.f) - fechaMs(b.f) || a.idx - b.idx);
+    .sort(
+      (a, b) =>
+        fechaMs(a.f) - fechaMs(b.f) ||
+        NIVEL_POSGRADO[clasificarGrupo(a.f)] - NIVEL_POSGRADO[clasificarGrupo(b.f)] ||
+        a.idx - b.idx,
+    );
 
   let totalPos = 0;
   let acumEsp = 0;
@@ -508,13 +523,32 @@ export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
   let acumClin = 0;
   let countDoc = 0;
   let maeReconocidaPrevia = false;
+  let maxNivelPrevio = 0;
 
   const wItems: WItem[] = [];
   for (const { f } of posgradosOrdenados) {
     const grupo = clasificarGrupo(f);
+    const nivelActual = NIVEL_POSGRADO[grupo];
     let pot = 0;
     let rec = 0;
     let motivo: MotivoNoReconocido = null;
+    let docConMaestria: boolean | undefined;
+
+    if (nivelActual < maxNivelPrevio) {
+      pot =
+        grupo === "espNormal"
+          ? potencialEspNormal(f)
+          : grupo === "clinica"
+            ? potencialClinica(f)
+            : grupo === "maestria"
+              ? R.MAESTRIA_MAX
+              : maeReconocidaPrevia
+                ? R.DOCTORADO_CON_MAESTRIA
+                : R.DOCTORADO_SIN_MAESTRIA;
+      docConMaestria = grupo === "doctorado" ? maeReconocidaPrevia : undefined;
+      wItems.push({ f, grupo, potencial: pot, rec: 0, motivo: "titulo-inferior", docConMaestria });
+      continue;
+    }
 
     if (grupo === "espNormal") {
       pot = potencialEspNormal(f);
@@ -575,13 +609,14 @@ export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
       if (rec > 0) maeReconocidaPrevia = true;
     } else {
       // Doctorado: solo el primer doctorado puede puntuar (el segundo y siguientes reciben 0).
-      pot = hayMaestriaReconocible ? R.DOCTORADO_CON_MAESTRIA : R.DOCTORADO_SIN_MAESTRIA;
+      docConMaestria = maeReconocidaPrevia;
+      pot = maeReconocidaPrevia ? R.DOCTORADO_CON_MAESTRIA : R.DOCTORADO_SIN_MAESTRIA;
       if (countDoc >= R.MAX_DOCTORADOS_RECONOCIDOS) {
         rec = 0;
         motivo = "limite-doctorados";
       } else {
         const soloMaeUnDoc =
-          hayMaestriaReconocible && acumEsp === 0 && acumClin === 0 && posgradosOrdenados.filter((p) => p.f.nivel === "Doctorado").length === 1;
+          maeReconocidaPrevia && acumEsp === 0 && acumClin === 0 && posgradosOrdenados.filter((p) => p.f.nivel === "Doctorado").length === 1;
         const capAcum = soloMaeUnDoc ? R.MAESTRIA_MAS_UN_DOCTORADO_MAX : R.POSTGRADO_GLOBAL_MAX;
         const dispCombo = Math.max(0, capAcum - totalPos);
         const dispGlobal = Math.max(0, R.POSTGRADO_GLOBAL_MAX - totalPos);
@@ -594,7 +629,10 @@ export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
       }
     }
 
-    wItems.push({ f, grupo, potencial: pot, rec, motivo });
+    if (rec > 0) {
+      maxNivelPrevio = Math.max(maxNivelPrevio, nivelActual);
+    }
+    wItems.push({ f, grupo, potencial: pot, rec, motivo, docConMaestria });
   }
 
   const porGrupo = (g: GrupoPosgrado) => wItems.filter((i) => i.grupo === g);
@@ -664,7 +702,7 @@ export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
         id: it.f.id,
         nivel: it.f.nivel,
         grupo: g,
-        label: descFormacion(it.f, hayMaestriaReconocible).label,
+        label: descFormacion(it.f, it.docConMaestria ?? hayMaestriaReconocible).label,
         institucion: it.f.institucion,
         fecha: it.f.fechaGrado,
         potencial: it.potencial,
