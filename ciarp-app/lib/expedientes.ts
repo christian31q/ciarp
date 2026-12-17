@@ -35,9 +35,26 @@ export function validateExpediente(value: unknown): value is Expediente {
     typeof value.reglasVersion === "string" &&
     typeof value.valorPunto === "number" &&
     typeof value.creado === "string" &&
+    (value.historial === undefined || Array.isArray(value.historial)) &&
+    (value.cierreId === undefined || typeof value.cierreId === "string") &&
+    (value.fechaCierre === undefined || typeof value.fechaCierre === "string") &&
+    (value.fechaCorte === undefined || typeof value.fechaCorte === "string") &&
+    (value.parametrosConfigVersion === undefined || typeof value.parametrosConfigVersion === "string") &&
     (value.pasosCompletados === undefined ||
       (Array.isArray(value.pasosCompletados) &&
         value.pasosCompletados.every((step) => Number.isInteger(step) && step >= 0 && step <= 4)))
+  );
+}
+
+export function esReintentoDeCierre(
+  existente: Pick<Expediente, "cierreId" | "estado">,
+  entrante: Pick<Expediente, "cierreId" | "estado">,
+): boolean {
+  return (
+    existente.estado === "Completada" &&
+    entrante.estado === "Completada" &&
+    Boolean(entrante.cierreId) &&
+    existente.cierreId === entrante.cierreId
   );
 }
 

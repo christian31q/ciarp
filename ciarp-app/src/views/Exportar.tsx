@@ -20,7 +20,7 @@ export function Exportar({
   onSegundaValoracion?: (id: string) => void;
   onContinuar?: (id: string) => void;
 }) {
-  const { expedientes, criteriosEscalafon } = useStore();
+  const { expedientes, criteriosEscalafon, parametrosValoracion } = useStore();
   const [q, setQ] = useState("");
   const [pagina, setPagina] = useState(1);
   const [pendingDevolver, setPendingDevolver] = useState<Expediente | null>(null);
@@ -92,7 +92,13 @@ export function Exportar({
               </thead>
               <tbody>
                 {visibles.map((e) => {
-                  const res = resumenPuntaje(e, criteriosEscalafon);
+                  const cerrado = e.estado === "Completada"
+                    ? (e.historial ?? []).find((h) => h.numero === (e.numeroValoracion ?? 1))
+                    : undefined;
+                  const calculado = resumenPuntaje(e, criteriosEscalafon, parametrosValoracion);
+                  const res = cerrado
+                    ? { ...calculado, total: cerrado.total, categoria: cerrado.puntosCategoria, categoriaCalculada: cerrado.categoria as "" | "Profesor Auxiliar" | "Profesor Asistente" | "Profesor Asociado" | "Profesor Titular", formacion: cerrado.formacion, experiencia: { ...calculado.experiencia, valor: cerrado.experiencia }, productividad: { ...calculado.productividad, valor: cerrado.productividad } }
+                    : calculado;
                   return (
                     <tr key={e.id} className="border-b border-border-soft last:border-0 hover:bg-bg/50">
                       <td className="px-3.5 py-2.5 font-medium text-text-primary">{e.docente.nombre || "—"}</td>
@@ -122,7 +128,7 @@ export function Exportar({
                               size="sm"
                               className="whitespace-nowrap"
                               title="Descargar expediente para Talento Humano"
-                              onClick={() => descargarDocumento(e, "th", criteriosEscalafon)}
+                              onClick={() => descargarDocumento(e, "th", criteriosEscalafon, parametrosValoracion)}
                             >
                               <Landmark className="size-3.5 shrink-0" /> PDF Talento Humano
                             </Button>
@@ -131,7 +137,7 @@ export function Exportar({
                               size="sm"
                               className="whitespace-nowrap"
                               title="Descargar valoración para el profesor"
-                              onClick={() => descargarDocumento(e, "profesor", criteriosEscalafon)}
+                              onClick={() => descargarDocumento(e, "profesor", criteriosEscalafon, parametrosValoracion)}
                             >
                               <GraduationCap className="size-3.5 shrink-0" /> PDF Profesor
                             </Button>
@@ -195,7 +201,7 @@ export function Exportar({
       <Modal open={!!pendingSegunda} onClose={() => setPendingSegunda(null)} title="Iniciar segunda valoración">
         <div className="flex flex-col gap-2 text-[14px] text-text-primary">
           <p>
-            Se guardará en el histórico el resultado actual de <strong>{pendingSegunda?.docente.nombre}</strong> ({pendingSegunda ? resumenPuntaje(pendingSegunda, criteriosEscalafon).total.toFixed(2) : ""} pts) y se abrirá la valoración {(pendingSegunda?.numeroValoracion ?? 1) + 1}.
+            Se guardará en el histórico el resultado actual de <strong>{pendingSegunda?.docente.nombre}</strong> ({pendingSegunda ? (((pendingSegunda.historial ?? []).find((h) => h.numero === (pendingSegunda.numeroValoracion ?? 1))?.total) ?? resumenPuntaje(pendingSegunda, criteriosEscalafon, parametrosValoracion).total).toFixed(2) : ""} pts) y se abrirá la valoración {(pendingSegunda?.numeroValoracion ?? 1) + 1}.
           </p>
           <p className="text-[13px] text-text-secondary">
             Los registros del primer envío no se sobrescriben: podrás añadir certificados nuevos, reemplazarlos por certificados corregidos o marcarlos como «No tenido en cuenta».
@@ -221,6 +227,39 @@ export function Exportar({
             <p className="text-[13px] text-text-secondary">
               <strong className="text-text-primary">{verHistorial.id}</strong> · {verHistorial.docente.nombre || "—"}
             </p>
+            {(verHistorial.historial ?? []).length > 0 && (
+              <div className="mt-4 flex flex-col gap-3">
+                <h3 className="text-[13px] font-semibold text-navy">Exportar una valoración del histórico</h3>
+                {[...(verHistorial.historial ?? [])]
+                  .sort((a, b) => a.numero - b.numero)
+                  .map((h) => (
+                    <div key={h.numero} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-soft p-3">
+                      <div>
+                        <p className="text-[13px] font-semibold text-text-primary">Valoración {h.numero}</p>
+                        <p className="text-[12px] text-text-secondary">
+                          {h.categoria} · {h.total.toFixed(2)} pts · Corte {h.fechaCorte ? fmtFecha(h.fechaCorte) : "no registrado"}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => descargarDocumento(verHistorial, "th", criteriosEscalafon, parametrosValoracion, h.numero)}
+                        >
+                          PDF Talento Humano
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => descargarDocumento(verHistorial, "profesor", criteriosEscalafon, parametrosValoracion, h.numero)}
+                        >
+                          PDF Profesor
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
             {verHistorial.bitacora.length === 0 ? (
               <p className="mt-4 text-[14px] text-text-secondary">El expediente no registra movimientos.</p>
             ) : (

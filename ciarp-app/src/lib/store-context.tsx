@@ -17,6 +17,10 @@ import {
   DEFAULT_CRITERIOS_ESCALAFON,
   type ConfigCategoriaEscalafon,
 } from "./escalafon";
+import {
+  DEFAULT_PARAMETROS_VALORACION,
+  type ParametrosValoracion,
+} from "./rules";
 
 // Contexto aislado del store. Se mantiene en un módulo dedicado para que
 // editar las utilidades de cálculo en store.tsx no recree el contexto y
@@ -34,6 +38,9 @@ export function StoreProvider({
   const [mostrarDemos, setMostrarDemos] = useState(false);
   const [criteriosEscalafon, setCriteriosEscalafon] = useState<ConfigCategoriaEscalafon[]>(
     DEFAULT_CRITERIOS_ESCALAFON,
+  );
+  const [parametrosValoracion, setParametrosValoracion] = useState<ParametrosValoracion>(
+    DEFAULT_PARAMETROS_VALORACION,
   );
   const expedientes = useMemo(
     () =>
@@ -67,6 +74,17 @@ export function StoreProvider({
         return null;
       })
       .catch((error) => console.error("[criterios-escalafon] Load failed", error));
+
+    fetch("/api/parametros-valoracion", { credentials: "include", cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return null;
+        const data = (await response.json()) as {
+          parametros?: ParametrosValoracion;
+        };
+        if (data.parametros) setParametrosValoracion(data.parametros);
+        return null;
+      })
+      .catch((error) => console.error("[parametros-valoracion] Load failed", error));
   }, []);
 
   const upsert = useCallback((e: Expediente) => {
@@ -135,16 +153,39 @@ export function StoreProvider({
     [],
   );
 
+  const guardarParametrosValoracion = useCallback(
+    async (parametros: ParametrosValoracion): Promise<ParametrosValoracion> => {
+      const response = await fetch("/api/parametros-valoracion", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ parametros }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        parametros?: ParametrosValoracion;
+        error?: string;
+      } | null;
+      if (!response.ok || !data?.parametros) {
+        throw new Error(data?.error || "No fue posible guardar los parámetros.");
+      }
+      setParametrosValoracion(data.parametros);
+      return data.parametros;
+    },
+    [],
+  );
+
   const value = useMemo(
     () => ({
       usuario: usuarioInicial,
       expedientes,
       criteriosEscalafon,
+      parametrosValoracion,
       upsert,
       guardar,
       guardarCriteriosEscalafon,
+      guardarParametrosValoracion,
     }),
-    [usuarioInicial, expedientes, criteriosEscalafon, upsert, guardar, guardarCriteriosEscalafon],
+    [usuarioInicial, expedientes, criteriosEscalafon, parametrosValoracion, upsert, guardar, guardarCriteriosEscalafon, guardarParametrosValoracion],
   );
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }

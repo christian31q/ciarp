@@ -13,8 +13,8 @@ export function Exito({
   onInicio: () => void;
   onExportar: () => void;
 }) {
-  const { criteriosEscalafon } = useStore();
-  const r = resumenPuntaje(exp, criteriosEscalafon);
+  const { criteriosEscalafon, parametrosValoracion } = useStore();
+  const r = resumenPuntaje(exp, criteriosEscalafon, parametrosValoracion);
   return (
     <div className="flex min-h-[60vh] items-center justify-center">
       <Card className="flex w-full max-w-lg flex-col items-center gap-4 px-6 py-10 text-center sm:px-8">
@@ -36,10 +36,10 @@ export function Exito({
           <p className="text-[12px] text-white/70">Expediente {exp.id}{exp.numeroValoracion && exp.numeroValoracion > 1 ? ` · Valoración ${exp.numeroValoracion}` : ""}</p>
         </div>
         <div className="flex w-full flex-col gap-2">
-          <Button variant="outline" className="w-full gap-2" onClick={() => descargarDocumento(exp, "th", criteriosEscalafon)}>
+          <Button variant="outline" className="w-full gap-2" onClick={() => descargarDocumento(exp, "th", criteriosEscalafon, parametrosValoracion)}>
             <Landmark className="size-4" /> Descargar expediente para Talento Humano
           </Button>
-          <Button variant="outline" className="w-full gap-2" onClick={() => descargarDocumento(exp, "profesor", criteriosEscalafon)}>
+          <Button variant="outline" className="w-full gap-2" onClick={() => descargarDocumento(exp, "profesor", criteriosEscalafon, parametrosValoracion)}>
             <GraduationCap className="size-4" /> Descargar valoración para el profesor
           </Button>
         </div>

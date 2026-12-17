@@ -1,10 +1,11 @@
 import {
   CATEGORIAS,
+  DEFAULT_PARAMETROS_VALORACION,
+  type DetalleExperiencia,
   FACTOR_TIPO_ARTICULO,
   FORMATION_RULES,
   PARAMS,
   PUNTOS_ARTICULO,
-  PUNTOS_CATEGORIA,
   PUNTOS_FORMACION,
   PUNTOS_PRODUCTO_MAX,
   REGLAS_VERSION,
@@ -18,6 +19,7 @@ import {
   puntajeExperienciaIntervalos,
   r2,
   type Categoria,
+  type ParametrosValoracion,
   type ClasArticulo,
   type LimiteFechaExp,
   type NivelExp,
@@ -52,6 +54,7 @@ export interface BitacoraEntry {
   accion: string;
   elemento: string;
   detalle?: string;
+  cierreId?: string;
 }
 
 // --------------------------- Modelos ---------------------------
@@ -150,6 +153,42 @@ export interface SnapshotValoracion {
   productividad: number;
   total: number;
   registros: { formacion: number; experiencia: number; productividad: number };
+  fechaCierre?: string;
+  fechaCorte?: string;
+  parametrosVersion?: string;
+  criteriosVersion?: string;
+  cierreId?: string;
+  estadoMigracion?: "completo" | "completado" | "revision";
+  camposAusentes?: string[];
+  experienciaBruta?: number;
+  topeExperiencia?: number;
+  productividadBruta?: number;
+  topeProductividad?: number;
+  resumenFormacion?: {
+    reglaAplicada: string;
+    topeCombinacion: number;
+    pregradoReconocido: number;
+    posgradoBruto: number;
+    posgradoReconocido: number;
+    topeGlobal: number;
+  };
+  correcciones?: {
+    campo: string;
+    anterior: number;
+    corregido: number;
+    fuente: string;
+    motivo: string;
+  }[];
+  desglose?: {
+    formacion: DesgloseFormacion[];
+    experiencia: DetalleExperiencia[];
+    productividad: { id: string; puntos: number }[];
+  };
+  registrosDetalle?: {
+    formacion: Formacion[];
+    experiencia: Experiencia[];
+    productividad: Producto[];
+  };
 }
 
 export interface Expediente {
@@ -172,6 +211,10 @@ export interface Expediente {
   // Número de valoración en curso (1 = primera, 2 = segunda). Por defecto 1.
   numeroValoracion?: number;
   historial?: SnapshotValoracion[];
+  cierreId?: string;
+  fechaCierre?: string;
+  fechaCorte?: string;
+  parametrosConfigVersion?: string;
   verificacionesEscalafon?: Record<string, boolean>;
   estado: EstadoGeneral;
   reglasVersion: string;
@@ -292,13 +335,17 @@ export function pregradosSinMatricula(e: Expediente): Formacion[] {
 }
 
 // Puntaje normativo POTENCIAL de un nivel, sin considerar convalidación.
-export function potencialFormacionItem(f: Formacion, tieneMaestria: boolean): number {
+export function potencialFormacionItem(
+  f: Formacion,
+  tieneMaestria: boolean,
+  parametros: ParametrosValoracion = DEFAULT_PARAMETROS_VALORACION,
+): number {
   switch (f.nivel) {
     case "Pregrado":
       if (f.relacionDirecta === false) return 0;
       return f.tipoPregrado === "Medicina Humana" || f.tipoPregrado === "Composición Musical"
         ? PUNTOS_FORMACION.pregradoMedicinaOMusica
-        : PUNTOS_FORMACION.pregrado;
+        : parametros.tituloPregrado;
     case "Especialización": {
       // Clínica (Medicina Humana / Odontología): 15 pts/año, máximo 75.
       if (f.esEspecializacionClinica) {
@@ -470,7 +517,10 @@ const NIVEL_POSGRADO: Record<GrupoPosgrado, number> = {
 // 183 pts) y posgrados estrictamente en orden cronológico por fecha de grado
 // (topes internos, topes de combinación y máximo 1 doctorado reconocido).
 // ---------------------------------------------------------------------------
-export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
+export function motorFormacion(
+  titulos: Formacion[],
+  parametros: ParametrosValoracion = DEFAULT_PARAMETROS_VALORACION,
+): ResultadoFormacion {
   const R = FORMATION_RULES;
 
   // FASE 1–3: separar y filtrar reconocibles (no pendientes de convalidación).
@@ -486,7 +536,7 @@ export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
   let pregradoAcum = 0;
   let pregradoPotencialMax = 0;
   const pregradoEvaluados = pregrados.map(({ f }) => {
-    const pot = potencialFormacionItem(f, hayMaestriaReconocible);
+    const pot = potencialFormacionItem(f, hayMaestriaReconocible, parametros);
     pregradoPotencialMax = Math.max(pregradoPotencialMax, pot);
     const meta = Math.min(pot, R.PREGRADO_MAX);
     const rec = Math.max(0, meta - pregradoAcum);
@@ -555,14 +605,14 @@ export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
       const dispGrupo = Math.max(0, R.ESP_NORMAL_GRUPO_MAX - acumEsp);
       const capAcum =
         countDoc > 0
-          ? R.POSTGRADO_GLOBAL_MAX
+          ? parametros.maxPosgrados
           : acumClin > 0
             ? R.COMBO_CON_CLINICA_MAX
             : maeReconocidaPrevia
               ? R.COMBO_ESP_MAESTRIA_MAX
               : R.ESP_NORMAL_GRUPO_MAX;
       const dispCombo = Math.max(0, capAcum - totalPos);
-      const dispGlobal = Math.max(0, R.POSTGRADO_GLOBAL_MAX - totalPos);
+      const dispGlobal = Math.max(0, parametros.maxPosgrados - totalPos);
       rec = Math.min(pot, dispGrupo, dispCombo, dispGlobal);
       if (rec < pot) {
         if (dispGlobal < Math.min(pot, dispGrupo, dispCombo)) motivo = "tope-global";
@@ -574,9 +624,9 @@ export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
     } else if (grupo === "clinica") {
       pot = potencialClinica(f);
       const dispGrupo = Math.max(0, R.CLINICA_GRUPO_MAX - acumClin);
-      const capAcum = countDoc > 0 ? R.POSTGRADO_GLOBAL_MAX : R.COMBO_CON_CLINICA_MAX;
+      const capAcum = countDoc > 0 ? parametros.maxPosgrados : R.COMBO_CON_CLINICA_MAX;
       const dispCombo = Math.max(0, capAcum - totalPos);
-      const dispGlobal = Math.max(0, R.POSTGRADO_GLOBAL_MAX - totalPos);
+      const dispGlobal = Math.max(0, parametros.maxPosgrados - totalPos);
       rec = Math.min(pot, dispGrupo, dispCombo, dispGlobal);
       if (rec < pot) {
         if (dispGlobal < Math.min(pot, dispGrupo, dispCombo)) motivo = "tope-global";
@@ -594,9 +644,9 @@ export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
       // conjunto y el acumulado cronológico previo ya igualó o superó 60 (p. ej.
       // Esp. normal 20 + Esp. clínica 45 = 65), la Maestría no suma puntos adicionales.
       const hayDoctorado = posgradosOrdenados.some((p) => p.f.nivel === "Doctorado");
-      const capAcum = hayDoctorado ? R.POSTGRADO_GLOBAL_MAX : R.MAESTRIA_GRUPO_MAX;
+      const capAcum = hayDoctorado ? parametros.maxPosgrados : R.MAESTRIA_GRUPO_MAX;
       const dispCombo = Math.max(0, capAcum - totalPos);
-      const dispGlobal = Math.max(0, R.POSTGRADO_GLOBAL_MAX - totalPos);
+      const dispGlobal = Math.max(0, parametros.maxPosgrados - totalPos);
       rec = Math.min(valorSecuencia, dispGrupo, dispCombo, dispGlobal);
       if (rec < pot) {
         if (dispGlobal < Math.min(valorSecuencia, dispGrupo, dispCombo)) motivo = "tope-global";
@@ -617,9 +667,9 @@ export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
       } else {
         const soloMaeUnDoc =
           maeReconocidaPrevia && acumEsp === 0 && acumClin === 0 && posgradosOrdenados.filter((p) => p.f.nivel === "Doctorado").length === 1;
-        const capAcum = soloMaeUnDoc ? R.MAESTRIA_MAS_UN_DOCTORADO_MAX : R.POSTGRADO_GLOBAL_MAX;
+        const capAcum = soloMaeUnDoc ? R.MAESTRIA_MAS_UN_DOCTORADO_MAX : parametros.maxPosgrados;
         const dispCombo = Math.max(0, capAcum - totalPos);
-        const dispGlobal = Math.max(0, R.POSTGRADO_GLOBAL_MAX - totalPos);
+        const dispGlobal = Math.max(0, parametros.maxPosgrados - totalPos);
         rec = Math.min(pot, dispCombo, dispGlobal);
         if (rec < pot) {
           motivo = dispGlobal < dispCombo ? "tope-global" : "tope-combo";
@@ -650,7 +700,7 @@ export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
   let reglaAplicada: string;
   if (hasDoc) {
     const soloMaeUnDoc = hasMae && doctorados.length === 1 && !hasEsp && !hasClin;
-    topeCombinacion = soloMaeUnDoc ? R.MAESTRIA_MAS_UN_DOCTORADO_MAX : R.POSTGRADO_GLOBAL_MAX;
+    topeCombinacion = soloMaeUnDoc ? R.MAESTRIA_MAS_UN_DOCTORADO_MAX : parametros.maxPosgrados;
     reglaAplicada = nombreCombo(hasEsp, hasMae, hasClin, hasDoc, doctorados.length);
   } else if (hasClin) {
     topeCombinacion = R.COMBO_CON_CLINICA_MAX;
@@ -662,7 +712,7 @@ export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
     topeCombinacion = R.ESP_NORMAL_GRUPO_MAX;
     reglaAplicada = espNormales.length > 1 ? "Especializaciones normales" : "Especialización normal";
   } else {
-    topeCombinacion = R.POSTGRADO_GLOBAL_MAX;
+    topeCombinacion = parametros.maxPosgrados;
     reglaAplicada = "Sin posgrados";
   }
 
@@ -732,13 +782,13 @@ export function motorFormacion(titulos: Formacion[]): ResultadoFormacion {
       espNormales: subtotal("espNormal", R.ESP_NORMAL_GRUPO_MAX, hasEsp),
       maestrias: subtotal("maestria", R.MAESTRIA_GRUPO_MAX, hasMae),
       clinicas: subtotal("clinica", R.CLINICA_GRUPO_MAX, hasClin),
-      doctorados: subtotal("doctorado", R.POSTGRADO_GLOBAL_MAX, hasDoc),
+      doctorados: subtotal("doctorado", parametros.maxPosgrados, hasDoc),
     },
     reglaAplicada,
     topeCombinacion,
     posgradoBruto,
     posgradoReconocido,
-    topeGlobal: R.POSTGRADO_GLOBAL_MAX,
+    topeGlobal: parametros.maxPosgrados,
     desglose,
     total: r2(pregradoReconocido + posgradoReconocido),
   };
@@ -756,13 +806,23 @@ function nombreCombo(esp: boolean, mae: boolean, clin: boolean, doc: boolean, nD
 
 // Puntaje total de Formación (número). Envuelve el motor central: existe UNA
 // sola fuente de verdad para la sumatoria de Formación académica.
-export function puntajeFormacion(f: Formacion[]): number {
-  return motorFormacion(f).total;
+export function puntajeFormacion(
+  f: Formacion[],
+  parametros: ParametrosValoracion = DEFAULT_PARAMETROS_VALORACION,
+): number {
+  return motorFormacion(f, parametros).total;
 }
 
-export function puntajeCategoria(cat: Categoria | "" | string) {
+export function puntajeCategoria(
+  cat: Categoria | "" | string,
+  parametros: ParametrosValoracion = DEFAULT_PARAMETROS_VALORACION,
+) {
   const norm = normalizarCategoria(cat);
-  return norm ? PUNTOS_CATEGORIA[norm] : 0;
+  if (!norm) return 0;
+  if (norm === "Profesor Auxiliar") return parametros.categoriaAuxiliar;
+  if (norm === "Profesor Asistente") return parametros.categoriaAsistente;
+  if (norm === "Profesor Asociado") return parametros.categoriaAsociado;
+  return parametros.categoriaTitular;
 }
 
 // Fecha de fin efectiva para los cálculos: hoy si la experiencia sigue vigente.
@@ -815,14 +875,23 @@ export function puntajeProducto(p: Producto): number {
   return r2(base * factorAutores(p.autores || 1));
 }
 
-export function puntajeProductividad(prod: Producto[], cat: Categoria | "") {
+export function puntajeProductividad(
+  prod: Producto[],
+  cat: Categoria | "",
+  parametros: ParametrosValoracion = DEFAULT_PARAMETROS_VALORACION,
+) {
   let total = 0;
   for (const p of prod) {
     total += puntajeProducto(p);
   }
   total = r2(total);
   const norm = normalizarCategoria(cat);
-  const tope = norm ? TOPE_PRODUCTIVIDAD[norm] : Infinity;
+  const tope =
+    norm === "Profesor Titular"
+      ? parametros.topeProductividadTitular
+      : norm
+        ? TOPE_PRODUCTIVIDAD[norm]
+        : Infinity;
   return { valor: Math.min(total, tope), sinTope: total, tope };
 }
 
@@ -833,9 +902,10 @@ export function puntajeProductividad(prod: Producto[], cat: Categoria | "") {
 export function resumenPuntaje(
   expediente: Expediente,
   criterios: ConfigCategoriaEscalafon[] = DEFAULT_CRITERIOS_ESCALAFON,
+  parametros: ParametrosValoracion = DEFAULT_PARAMETROS_VALORACION,
 ) {
   const e = expedienteVigente(expediente);
-  const formacionDetalle = motorFormacion(e.formacion);
+  const formacionDetalle = motorFormacion(e.formacion, parametros);
   const formacion = formacionDetalle.total;
   const limite = limiteFechaExperiencia(e.formacion);
 
@@ -868,7 +938,7 @@ export function resumenPuntaje(
   );
 
   const cat = escalafon.categoriaAsignada;
-  const categoria = puntajeCategoria(cat);
+  const categoria = puntajeCategoria(cat, parametros);
   const exp = cat
     ? {
         ...expSinTope,
@@ -876,7 +946,7 @@ export function resumenPuntaje(
         valor: Math.min(expSinTope.sinTope, TOPE_EXPERIENCIA[cat]),
       }
     : expSinTope;
-  const prod = puntajeProductividad(e.productividad, cat);
+  const prod = puntajeProductividad(e.productividad, cat, parametros);
   const total = r2(formacion + categoria + exp.valor + prod.valor);
   return {
     formacion,
@@ -895,8 +965,20 @@ export function snapshotValoracion(
   e: Expediente,
   usuario: string,
   criterios: ConfigCategoriaEscalafon[] = DEFAULT_CRITERIOS_ESCALAFON,
+  parametros: ParametrosValoracion = DEFAULT_PARAMETROS_VALORACION,
+  cierreId?: string,
+  fechaCierre: string = nowStr(),
+  fechaCorte: string = new Date().toISOString().slice(0, 10),
 ): SnapshotValoracion {
-  const r = resumenPuntaje(e, criterios);
+  const expCorte = {
+    ...e,
+    experiencia: e.experiencia.map((item) =>
+      item.actualmente
+        ? { ...item, actualmente: false, fin: fechaCorte }
+        : item,
+    ),
+  };
+  const r = resumenPuntaje(expCorte, criterios, parametros);
   const v = expedienteVigente(e);
   return {
     numero: e.numeroValoracion ?? 1,
@@ -908,7 +990,38 @@ export function snapshotValoracion(
     experiencia: r.experiencia.valor,
     productividad: r.productividad.valor,
     total: r.total,
+    experienciaBruta: r.experiencia.sinTope,
+    topeExperiencia: Number.isFinite(r.experiencia.tope) ? r.experiencia.tope : undefined,
+    productividadBruta: r.productividad.sinTope,
+    topeProductividad: Number.isFinite(r.productividad.tope) ? r.productividad.tope : undefined,
+    resumenFormacion: {
+      reglaAplicada: r.formacionDetalle.reglaAplicada,
+      topeCombinacion: r.formacionDetalle.topeCombinacion,
+      pregradoReconocido: r.formacionDetalle.pregrado.reconocido,
+      posgradoBruto: r.formacionDetalle.posgradoBruto,
+      posgradoReconocido: r.formacionDetalle.posgradoReconocido,
+      topeGlobal: r.formacionDetalle.topeGlobal,
+    },
     registros: { formacion: v.formacion.length, experiencia: v.experiencia.length, productividad: v.productividad.length },
+    fechaCierre,
+    fechaCorte,
+    parametrosVersion: parametros.version,
+    criteriosVersion: criterios.map((c) => `${c.categoria}:${c.criterios.map((x) => `${x.id}:${x.minimo}`).join(",")}`).join("|"),
+    cierreId,
+    estadoMigracion: "completo",
+    desglose: {
+      formacion: r.formacionDetalle.desglose,
+      experiencia: r.experiencia.detalle,
+      productividad: v.productividad.map((item) => ({
+        id: item.id,
+        puntos: puntajeProducto(item),
+      })),
+    },
+    registrosDetalle: {
+      formacion: v.formacion,
+      experiencia: v.experiencia,
+      productividad: v.productividad,
+    },
   };
 }
 
@@ -2019,11 +2132,15 @@ export interface StoreCtx {
   usuario: UsuarioSistema;
   expedientes: Expediente[];
   criteriosEscalafon: ConfigCategoriaEscalafon[];
+  parametrosValoracion: ParametrosValoracion;
   upsert: (e: Expediente) => void;
   guardar: (e: Expediente) => Promise<Expediente>;
   guardarCriteriosEscalafon: (
     criterios: ConfigCategoriaEscalafon[],
   ) => Promise<ConfigCategoriaEscalafon[]>;
+  guardarParametrosValoracion: (
+    parametros: ParametrosValoracion,
+  ) => Promise<ParametrosValoracion>;
 }
 
 export { demo as EXPEDIENTES_DEMO };

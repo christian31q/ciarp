@@ -2,6 +2,7 @@ import { getExpedientesCollectionName, getMongoDb } from "@/lib/mongodb";
 import { getCurrentUser } from "@/lib/server-auth";
 import {
   auditoriaAdministrativa,
+  esReintentoDeCierre,
   puedeAcceder,
   stripStoredFields,
   validateExpediente,
@@ -43,6 +44,9 @@ export async function PUT(request: Request, { params }: Params) {
     const body = await request.json().catch(() => null);
     if (!validateExpediente(body) || body.id !== id || !Number.isInteger(body.version)) {
       return Response.json({ error: "Datos de expediente inválidos." }, { status: 400 });
+    }
+    if (esReintentoDeCierre(result.doc, body)) {
+      return Response.json(stripStoredFields(result.doc), { status: 200 });
     }
     if (body.version !== result.doc.version) {
       return Response.json({ error: "El expediente cambió en otra pestaña.", expediente: stripStoredFields(result.doc) }, { status: 409 });

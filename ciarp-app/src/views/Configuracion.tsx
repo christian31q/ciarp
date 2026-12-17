@@ -15,10 +15,6 @@ import { useStore } from "../lib/store";
 import { cambiarContrasena } from "../lib/auth";
 import {
   CATEGORIAS,
-  PARAMS,
-  PUNTOS_CATEGORIA,
-  PUNTOS_FORMACION,
-  TOPE_PRODUCTIVIDAD,
   type Categoria,
 } from "../lib/rules";
 import {
@@ -35,7 +31,9 @@ const MIN_LONGITUD = 12;
 export function Configuracion({ tabInicial = "Perfil" }: { tabInicial?: string }) {
   const { usuario, criteriosEscalafon, guardarCriteriosEscalafon } = useStore();
   const esAdmin = usuario.rol === "Administrador";
-  const tabs = esAdmin ? [...BASE_TABS, "Criterios de escalafón"] : BASE_TABS;
+  const tabs = esAdmin
+    ? [...BASE_TABS, "Criterios de escalafón", "Migración de históricos"]
+    : BASE_TABS;
   const [tab, setTab] = useState(
     tabs.includes(tabInicial) ? tabInicial : "Perfil",
   );
@@ -57,6 +55,7 @@ export function Configuracion({ tabInicial = "Perfil" }: { tabInicial?: string }
               onGuardar={guardarCriteriosEscalafon}
             />
           )}
+          {tab === "Migración de históricos" && esAdmin && <MigracionHistoricos />}
         </div>
       </Card>
     </div>
@@ -175,23 +174,51 @@ function Seguridad() {
 }
 
 function Parametros() {
+  const { usuario, parametrosValoracion, guardarParametrosValoracion } = useStore();
+  const esAdmin = usuario.rol === "Administrador";
+  const [valores, setValores] = useState({ ...parametrosValoracion });
+  const [guardando, setGuardando] = useState(false);
+  const [ok, setOk] = useState(false);
+  const [error, setError] = useState("");
+
   const filas = [
-    { a: "Título de pregrado", v: PUNTOS_FORMACION.pregrado },
-    { a: "Máximo posgrados", v: PUNTOS_FORMACION.maxPosgradoGeneral },
-    { a: "Categoría · Profesor Auxiliar", v: PUNTOS_CATEGORIA["Profesor Auxiliar"] },
-    { a: "Categoría · Profesor Asistente", v: PUNTOS_CATEGORIA["Profesor Asistente"] },
-    { a: "Categoría · Profesor Asociado", v: PUNTOS_CATEGORIA["Profesor Asociado"] },
-    { a: "Categoría · Profesor Titular", v: PUNTOS_CATEGORIA["Profesor Titular"] },
-    { a: "Tope productividad · Titular", v: TOPE_PRODUCTIVIDAD["Profesor Titular"] },
+    { key: "tituloPregrado" as const, a: "Título de pregrado", v: valores.tituloPregrado },
+    { key: "maxPosgrados" as const, a: "Máximo posgrados", v: valores.maxPosgrados },
+    { key: "categoriaAuxiliar" as const, a: "Categoría · Profesor Auxiliar", v: valores.categoriaAuxiliar },
+    { key: "categoriaAsistente" as const, a: "Categoría · Profesor Asistente", v: valores.categoriaAsistente },
+    { key: "categoriaAsociado" as const, a: "Categoría · Profesor Asociado", v: valores.categoriaAsociado },
+    { key: "categoriaTitular" as const, a: "Categoría · Profesor Titular", v: valores.categoriaTitular },
+    { key: "topeProductividadTitular" as const, a: "Tope productividad · Titular", v: valores.topeProductividadTitular },
   ];
+
+  const guardar = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!esAdmin) return;
+    setGuardando(true);
+    setError("");
+    setOk(false);
+    try {
+      const saved = await guardarParametrosValoracion(valores);
+      setValores(saved);
+      setOk(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No fue posible guardar los parámetros.");
+    } finally {
+      setGuardando(false);
+    }
+  };
+
   return (
-    <div className="flex flex-col gap-4">
+    <form className="flex flex-col gap-4" onSubmit={guardar}>
       <InlineAlert tone="info">
         <span className="inline-flex items-center gap-1.5">
-          <Lock className="size-3.5" /> Los parámetros de valoración son administrados por usuarios
-          autorizados. Esta vista es de consulta.
+          <Lock className="size-3.5" /> {esAdmin
+            ? "Los cambios aplican a nuevas valoraciones. Los cierres ya guardados no se recalculan."
+            : "Los parámetros de valoración son de consulta."}
         </span>
       </InlineAlert>
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {ok && <InlineAlert tone="success">Parámetros guardados. La configuración actual aplica a nuevas valoraciones.</InlineAlert>}
       <div className="overflow-x-auto rounded-[8px] border border-border-soft">
         <table className="w-full min-w-[520px] text-[14px]">
           <thead>
@@ -206,15 +233,35 @@ function Parametros() {
             {filas.map((f) => (
               <tr key={f.a} className="border-b border-border-soft last:border-0">
                 <td className="px-4 py-3 text-text-primary">{f.a}</td>
-                <td className="px-4 py-3 text-right tabular-nums font-semibold text-navy">{f.v}</td>
-                <td className="px-4 py-3 text-text-secondary">{PARAMS.vigencia}</td>
-                <td className="px-4 py-3 tabular-nums text-text-secondary">{PARAMS.version}</td>
+                <td className="px-4 py-3 text-right tabular-nums font-semibold text-navy">
+                  {esAdmin ? (
+                    <Input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={f.v}
+                      onChange={(event) => setValores((prev) => ({
+                        ...prev,
+                        [f.key]: Number(event.target.value),
+                      }))}
+                    />
+                  ) : f.v}
+                </td>
+                <td className="px-4 py-3 text-text-secondary">{valores.vigencia}</td>
+                <td className="px-4 py-3 tabular-nums text-text-secondary">{valores.version}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-    </div>
+      {esAdmin && (
+        <div>
+          <Button type="submit" variant="secondary" loading={guardando}>
+            <Save className="size-4" /> Guardar parámetros
+          </Button>
+        </div>
+      )}
+    </form>
   );
 }
 
@@ -225,6 +272,86 @@ const TIPOS_NUMERICOS = new Set<TipoCondicion>([
   "exp_total",
   "productividad_min",
 ]);
+
+function MigracionHistoricos() {
+  const [cargando, setCargando] = useState(false);
+  const [datos, setDatos] = useState<{
+    resumen: { completar: number; corregir: number; revisar: number; sinCambios: number };
+    resultados: { expedienteId: string; numero: number; accion: string; motivo: string }[];
+  } | null>(null);
+  const [error, setError] = useState("");
+
+  const cargar = async () => {
+    setCargando(true);
+    setError("");
+    try {
+      const response = await fetch("/api/migracion-historicos", {
+        credentials: "include",
+        cache: "no-store",
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "No fue posible generar la vista previa.");
+      setDatos(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No fue posible generar la vista previa.");
+    } finally {
+      setCargando(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <InlineAlert tone="info">
+        La vista previa solo lee fuentes disponibles. No reconstruye puntajes ni escribe en la base institucional.
+      </InlineAlert>
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      <div>
+        <Button type="button" variant="secondary" loading={cargando} onClick={() => void cargar()}>
+          Revisar históricos
+        </Button>
+      </div>
+      {datos && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-4">
+            {[
+              ["Completar", datos.resumen.completar],
+              ["Corregir", datos.resumen.corregir],
+              ["Revisar", datos.resumen.revisar],
+              ["Sin cambios", datos.resumen.sinCambios],
+            ].map(([label, value]) => (
+              <Card key={String(label)} className="p-4">
+                <div className="text-[12px] text-text-secondary">{label}</div>
+                <div className="text-[22px] font-bold text-navy">{value}</div>
+              </Card>
+            ))}
+          </div>
+          <div className="overflow-x-auto rounded-[8px] border border-border-soft">
+            <table className="w-full text-[13px]">
+              <thead>
+                <tr className="border-b border-border-soft bg-bg/60 text-left">
+                  <th className="px-3 py-2">Expediente</th>
+                  <th className="px-3 py-2">Valoración</th>
+                  <th className="px-3 py-2">Acción</th>
+                  <th className="px-3 py-2">Motivo</th>
+                </tr>
+              </thead>
+              <tbody>
+                {datos.resultados.map((r) => (
+                  <tr key={`${r.expedienteId}-${r.numero}`} className="border-b border-border-soft last:border-0">
+                    <td className="px-3 py-2 tabular-nums">{r.expedienteId}</td>
+                    <td className="px-3 py-2">{r.numero}</td>
+                    <td className="px-3 py-2">{r.accion}</td>
+                    <td className="px-3 py-2 text-text-secondary">{r.motivo}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 function CriteriosEscalafonAdmin({
   inicial,

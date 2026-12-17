@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   auditoriaAdministrativa,
+  esReintentoDeCierre,
   fechaBitacora,
   filtroVisibilidad,
   generarIdExpediente,
@@ -108,6 +109,20 @@ describe("validateExpediente", () => {
 
   it("acepta un id vacío (expediente aún no guardado)", () => {
     expect(validateExpediente({ ...expedienteValido, id: "" })).toBe(true);
+  });
+});
+
+describe("reintentos de cierre", () => {
+  const cierre = { cierreId: "cierre-1", estado: "Completada" as const };
+
+  it("ignora un reintento de la misma finalización", () => {
+    expect(esReintentoDeCierre(cierre, cierre)).toBe(true);
+  });
+
+  it("permite reabrir un expediente completado para una valoración nueva", () => {
+    expect(
+      esReintentoDeCierre(cierre, { cierreId: "cierre-1", estado: "En proceso" }),
+    ).toBe(false);
   });
 });
 

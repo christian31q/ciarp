@@ -165,10 +165,10 @@ function DetalleDrawer({
   onClose: () => void;
   onContinuar: (id: string) => void;
 }) {
-  const { usuario, upsert, guardar: guardarExpediente, criteriosEscalafon } = useStore();
+  const { usuario, upsert, guardar: guardarExpediente, criteriosEscalafon, parametrosValoracion } = useStore();
   const esAdmin = usuario.rol === "Administrador";
   const esDigitador = usuario.rol === "Digitador";
-  const r = resumenPuntaje(exp, criteriosEscalafon);
+  const r = resumenPuntaje(exp, criteriosEscalafon, parametrosValoracion);
   const [tab, setTab] = useState<"info" | "auditoria" | "editar">("info");
 
   const handleGuardarAdmin = async (updated: Expediente) => {
@@ -258,10 +258,10 @@ function DetalleDrawer({
               </section>
             )}
             <div className="flex flex-col gap-2 border-t border-border-soft pt-4">
-              <Button variant="outline" onClick={() => descargarDocumento(exp, "th", criteriosEscalafon)}>
+              <Button variant="outline" onClick={() => descargarDocumento(exp, "th", criteriosEscalafon, parametrosValoracion)}>
                 <Landmark className="size-[16px]" /> Expediente para Talento Humano
               </Button>
-              <Button variant="outline" onClick={() => descargarDocumento(exp, "profesor", criteriosEscalafon)}>
+              <Button variant="outline" onClick={() => descargarDocumento(exp, "profesor", criteriosEscalafon, parametrosValoracion)}>
                 <GraduationCap className="size-[16px]" /> Valoración para el profesor
               </Button>
               <p className="text-[11px] text-text-secondary">
@@ -308,7 +308,7 @@ export function Inicio({
   onNueva: () => void;
   onContinuar: (id: string) => void;
 }) {
-  const { expedientes, usuario, criteriosEscalafon } = useStore();
+  const { expedientes, usuario, criteriosEscalafon, parametrosValoracion } = useStore();
   const esDigitador = usuario.rol === "Digitador";
   const esAdmin = usuario.rol === "Administrador";
 
@@ -352,11 +352,11 @@ export function Inicio({
     });
     arr = [...arr].sort((a, b) => {
       if (orden === "nombre") return a.docente.nombre.localeCompare(b.docente.nombre);
-      if (orden === "puntaje") return resumenPuntaje(b, criteriosEscalafon).total - resumenPuntaje(a, criteriosEscalafon).total;
+      if (orden === "puntaje") return resumenPuntaje(b, criteriosEscalafon, parametrosValoracion).total - resumenPuntaje(a, criteriosEscalafon, parametrosValoracion).total;
       return b.creado.localeCompare(a.creado);
     });
     return arr;
-  }, [expedientes, q, filtroSede, filtroFacultad, filtroDedicacion, filtroFechaDesde, filtroFechaHasta, orden, criteriosEscalafon]);
+  }, [expedientes, q, filtroSede, filtroFacultad, filtroDedicacion, filtroFechaDesde, filtroFechaHasta, orden, criteriosEscalafon, parametrosValoracion]);
 
   const totalPag = Math.max(1, Math.ceil(filtrados.length / POR_PAGINA));
   const pag = Math.min(pagina, totalPag);
@@ -483,7 +483,7 @@ export function Inicio({
               </thead>
               <tbody>
                 {visibles.map((e) => {
-                  const total = resumenPuntaje(e, criteriosEscalafon).total;
+                  const total = resumenPuntaje(e, criteriosEscalafon, parametrosValoracion).total;
                   return (
                     <tr key={e.id} className="h-14 border-b border-border-soft last:border-0 hover:bg-bg/50">
                       <td className="px-4 py-3 font-medium text-text-primary">

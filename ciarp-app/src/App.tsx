@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AppShell, type Route } from "./components/Layout";
-import { StoreProvider, nuevoExpediente, resumenPuntaje, snapshotValoracion, useStore, type Expediente, type UsuarioSistema, nowStr } from "./lib/store";
-import { etiquetaCategoria } from "./lib/rules";
+import { StoreProvider, nuevoExpediente, resumenPuntaje, useStore, type Expediente, type UsuarioSistema, nowStr } from "./lib/store";
+import { etiquetaCategoria, type ParametrosValoracion } from "./lib/rules";
 import { type ConfigCategoriaEscalafon } from "./lib/escalafon";
 import { Login } from "./views/Login";
 import { Inicio } from "./views/Inicio";
@@ -20,13 +20,17 @@ const TITULOS: Record<Route, string> = {
   ayuda: "Ayuda",
 };
 
-function resumenPuntajeTxt(e: Expediente, criterios: ConfigCategoriaEscalafon[]): string {
-  const r = resumenPuntaje(e, criterios);
+function resumenPuntajeTxt(
+  e: Expediente,
+  criterios: ConfigCategoriaEscalafon[],
+  parametros: ParametrosValoracion,
+): string {
+  const r = resumenPuntaje(e, criterios, parametros);
   return `${r.total.toFixed(2)} pts · ${etiquetaCategoria(r.categoriaCalculada)}`;
 }
 
 function Aplicacion({ onLogout }: { onLogout: () => void }) {
-  const { expedientes, usuario, guardar, criteriosEscalafon } = useStore();
+  const { expedientes, usuario, guardar, criteriosEscalafon, parametrosValoracion } = useStore();
   const esDigitador = usuario.rol === "Digitador";
   const [route, setRoute] = useState<Route>("inicio");
   const [wizardExp, setWizardExp] = useState<Expediente | null>(null);
@@ -113,7 +117,8 @@ function Aplicacion({ onLogout }: { onLogout: () => void }) {
       ...e,
       estado: "En proceso",
       numeroValoracion: numero,
-      historial: [...(e.historial ?? []), snapshotValoracion(e, usuario.nombre, criteriosEscalafon)],
+      historial: [...(e.historial ?? [])],
+      parametrosConfigVersion: parametrosValoracion.version,
       bitacora: [
         ...e.bitacora,
         {
@@ -122,7 +127,7 @@ function Aplicacion({ onLogout }: { onLogout: () => void }) {
           fecha: nowStr(),
           accion: `Inicio de la valoración ${numero}`,
           elemento: "Expediente",
-          detalle: `Resultado anterior conservado en el histórico: ${resumenPuntajeTxt(e, criteriosEscalafon)}.`,
+          detalle: `Resultado anterior conservado en el histórico: ${resumenPuntajeTxt(e, criteriosEscalafon, parametrosValoracion)}.`,
         },
       ],
     };

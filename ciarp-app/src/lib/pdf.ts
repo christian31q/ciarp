@@ -21,7 +21,6 @@ import {
 } from "./escalafon"
 import {
   descFormacion,
-  enSegundaValoracion,
   etiquetaRevision,
   finEfectivo,
   fmtFecha,
@@ -32,6 +31,7 @@ import {
   type Expediente,
   type TrazaRevision,
 } from "./store"
+import { type Categoria, type ParametrosValoracion } from "./rules"
 
 interface ObsItem {
   obs?: string
@@ -78,21 +78,109 @@ export function generarHTMLExpediente(
   exp: Expediente,
   variante: VariantePDF,
   criterios: ConfigCategoriaEscalafon[] = DEFAULT_CRITERIOS_ESCALAFON,
+  parametros?: ParametrosValoracion,
+  numeroValoracion?: number,
 ): string {
-  const r = resumenPuntaje(exp, criterios)
+  const numeroSeleccionado = numeroValoracion ?? exp.numeroValoracion ?? 1
+  const snapshot = (exp.historial ?? []).find((h) => h.numero === numeroSeleccionado)
+  const registrosDetalle = snapshot?.registrosDetalle
+  const hayRegistrosDetalle =
+    !!registrosDetalle &&
+    Array.isArray(registrosDetalle.formacion) &&
+    Array.isArray(registrosDetalle.experiencia) &&
+    Array.isArray(registrosDetalle.productividad)
+  const expDocumento: Expediente = snapshot
+    ? {
+        ...exp,
+        ...(hayRegistrosDetalle
+          ? {
+              formacion: registrosDetalle.formacion,
+              experiencia: registrosDetalle.experiencia,
+              productividad: registrosDetalle.productividad,
+            }
+          : { formacion: [], experiencia: [], productividad: [] }),
+        numeroValoracion: numeroSeleccionado,
+      }
+    : exp
+  const fechaCorte = snapshot?.fechaCorte || exp.fechaCorte || hoyLocalISO()
+  const expCorte = {
+    ...expDocumento,
+    experiencia: expDocumento.experiencia.map((x) =>
+      x.actualmente ? { ...x, actualmente: false, fin: fechaCorte } : x,
+    ),
+  }
+  const rCalculado = resumenPuntaje(expCorte, criterios, parametros)
+  const r = snapshot
+    ? {
+        ...rCalculado,
+        formacion: snapshot.formacion,
+        categoria: snapshot.puntosCategoria,
+        categoriaCalculada: snapshot.categoria as Categoria | "",
+        formacionDetalle: {
+          ...rCalculado.formacionDetalle,
+          ...(snapshot.resumenFormacion
+            ? {
+                reglaAplicada: snapshot.resumenFormacion.reglaAplicada,
+                topeCombinacion: snapshot.resumenFormacion.topeCombinacion,
+                posgradoBruto: snapshot.resumenFormacion.posgradoBruto,
+                posgradoReconocido: snapshot.resumenFormacion.posgradoReconocido,
+                topeGlobal: snapshot.resumenFormacion.topeGlobal,
+                pregrado: {
+                  ...rCalculado.formacionDetalle.pregrado,
+                  reconocido: snapshot.resumenFormacion.pregradoReconocido,
+                },
+              }
+            : {}),
+          desglose: snapshot.desglose?.formacion ?? [],
+          total: snapshot.formacion,
+        },
+        experiencia: {
+          ...rCalculado.experiencia,
+          valor: snapshot.experiencia,
+          sinTope: snapshot.experienciaBruta ?? snapshot.experiencia,
+          tope: snapshot.topeExperiencia ?? rCalculado.experiencia.tope,
+          detalle: snapshot.desglose?.experiencia ?? [],
+        },
+        productividad: {
+          ...rCalculado.productividad,
+          valor: snapshot.productividad,
+          sinTope: snapshot.productividadBruta ?? snapshot.productividad,
+          tope: snapshot.topeProductividad ?? rCalculado.productividad.tope,
+        },
+        total: snapshot.total,
+      }
+    : rCalculado
   const d = exp.docente
   const esTH = variante === "th"
-  const segunda = enSegundaValoracion(exp)
+  const segunda = numeroSeleccionado > 1
   const fd = r.formacionDetalle
   const porIdForm = new Map(fd.desglose.map((x) => [x.id, x]))
   const porIdExp = new Map(r.experiencia.detalle.map((x) => [x.id, x]))
-  const tm = tieneMaestriaReconocida(exp.formacion)
-  const hoyTexto = fmtFecha(hoyLocalISO())
+  const puntosProducto = new Map(
+    (snapshot?.desglose?.productividad ?? []).map((item) => [item.id, item.puntos]),
+  )
+  const tm = tieneMaestriaReconocida(expDocumento.formacion)
+  const hoyTexto = fmtFecha(fechaCorte)
+  const detalleFaltante = snapshot && !hayRegistrosDetalle
+    ? [
+        snapshot.registros.formacion > 0 ? `títulos (${snapshot.registros.formacion})` : "",
+        snapshot.registros.experiencia > 0 ? `experiencias (${snapshot.registros.experiencia})` : "",
+        snapshot.registros.productividad > 0 ? `productos (${snapshot.registros.productividad})` : "",
+      ].filter(Boolean).join(", ")
+    : ""
+  const detalleFaltanteHTML = detalleFaltante
+    ? `<p class="note">El histórico conserva los totales del cierre, pero no conserva el detalle registrado de: ${esc(detalleFaltante)}.</p>`
+    : ""
+  const campoAusente = (campo: string) => !!snapshot?.camposAusentes?.includes(campo)
+  const puntosHistoricos = (campo: string, value: number) =>
+    campoAusente(campo) ? "No registrado" : value.toFixed(2)
 
   // ---- Formación ----
-  const filaFormacion = exp.formacion
+  const filaFormacion = expDocumento.formacion
     .map((f) => {
-      const des = porIdForm.get(f.id)
+      const des = snapshot
+        ? porIdForm.get(f.id)
+        : fd.desglose.find((item) => item.id === f.id)
       const lugar =
         f.lugar === "Exterior"
           ? `Exterior${f.pais ? ` (${esc(f.pais)})` : ""}${
@@ -124,9 +212,9 @@ export function generarHTMLExpediente(
     .join("")
 
   // ---- Experiencia ----
-  const filaExp = exp.experiencia
+  const filaExp = expDocumento.experiencia
     .map((e) => {
-      const fin = finEfectivo(e)
+      const fin = e.actualmente ? fechaCorte : finEfectivo(e)
       const dur = fmtDuracion(duracionCalendario(e.inicio, fin))
       const det = porIdExp.get(e.id)
       const hReg = e.dedicacion === "Tiempo completo" ? 40 : e.dedicacion === "Medio tiempo" ? 20 : horasNum(e.horas)
@@ -155,9 +243,9 @@ export function generarHTMLExpediente(
     .join("")
 
   // ---- Productividad ----
-  const filaProd = exp.productividad
+  const filaProd = expDocumento.productividad
     .map((p) => {
-      const pts = puntajeProducto(p)
+      const pts = snapshot ? puntosProducto.get(p.id) : puntajeProducto(p)
       const pend = p.requierePares && p.conceptoPares !== "Registrado"
       const doiTxt = p.doi || p.issnSecundario
       const tituloMostrar = p.titulo?.trim() || p.nombre
@@ -184,7 +272,7 @@ export function generarHTMLExpediente(
         <td class="num">${
           pend
             ? "<span class='muted'>Pendiente de pares</span>"
-            : `<strong>${pts.toFixed(2)}</strong>`
+            : typeof pts === "number" ? `<strong>${pts.toFixed(2)}</strong>` : "<span class='muted'>No registrado al cierre</span>"
         }</td>
       </tr>`
     })
@@ -199,18 +287,18 @@ export function generarHTMLExpediente(
   const obsHTML =
     obsItems(
       "Formación académica",
-      exp.formacion.map((f) => ({ obs: f.observacion, ref: f.titulo })),
+      expDocumento.formacion.map((f) => ({ obs: f.observacion, ref: f.titulo })),
     ) +
     obsItems(
       "Experiencia",
-      exp.experiencia.map((e) => ({
+      expDocumento.experiencia.map((e) => ({
         obs: e.observacion,
         ref: `${e.nivel} · ${e.entidad}`,
       })),
     ) +
     obsItems(
       "Productividad",
-      exp.productividad.map((p) => ({
+      expDocumento.productividad.map((p) => ({
         obs: p.observacion,
         ref: p.titulo?.trim() || p.nombre,
       })),
@@ -229,15 +317,15 @@ export function generarHTMLExpediente(
   const hist = (exp.historial ?? [])
     .map(
       (h) =>
-        `<tr><td>Valoración ${h.numero} (${esc(h.fecha)})</td><td>${esc(h.categoria)}</td><td class="num">${h.formacion.toFixed(2)}</td><td class="num">${h.experiencia.toFixed(2)}</td><td class="num">${h.productividad.toFixed(2)}</td><td class="num"><strong>${h.total.toFixed(2)}</strong></td></tr>`,
+        `<tr${h.numero === numeroSeleccionado ? " class=\"total-row\"" : ""}><td>Valoración ${h.numero} (${esc(h.fecha)})</td><td>${esc(h.categoria)}</td><td class="num">${puntosHistoricos("formacion", h.formacion)}</td><td class="num">${puntosHistoricos("experiencia", h.experiencia)}</td><td class="num">${puntosHistoricos("productividad", h.productividad)}</td><td class="num"><strong>${puntosHistoricos("total", h.total)}</strong></td></tr>`,
     )
     .join("")
   const histHTML =
-    segunda && hist
+    (exp.historial ?? []).length > 1 && hist
       ? `<h2>Histórico de valoraciones</h2>
   <table><colgroup><col style="width:24%"/><col style="width:26%"/><col/><col/><col/><col/></colgroup>
     <thead><tr><th>Valoración</th><th>Categoría</th><th class="num">Formación</th><th class="num">Experiencia</th><th class="num">Productividad</th><th class="num">Total</th></tr></thead>
-    <tbody>${hist}<tr class="total-row"><td>Valoración ${exp.numeroValoracion ?? 2} (actual)</td><td>${esc(etiquetaCategoria(r.categoriaCalculada))}</td><td class="num">${r.formacion.toFixed(2)}</td><td class="num">${r.experiencia.valor.toFixed(2)}</td><td class="num">${r.productividad.valor.toFixed(2)}</td><td class="num">${r.total.toFixed(2)}</td></tr></tbody>
+    <tbody>${hist}</tbody>
   </table>`
       : ""
 
@@ -252,7 +340,7 @@ export function generarHTMLExpediente(
 
   const detalleFormacionTH =
     esTH && fd.desglose.length
-      ? `<p class="note">Regla de formación aplicada: <strong>${esc(fd.reglaAplicada)}</strong> · Tope de la combinación: ${fd.topeCombinacion} pts · Pregrado reconocido: ${fd.pregrado.reconocido} · Posgrados reconocidos: ${fd.posgradoReconocido} de ${fd.posgradoBruto} potenciales (tope global ${fd.topeGlobal}).</p>`
+      ? `<p class="note">Regla de formación aplicada: <strong>${esc(fd.reglaAplicada)}</strong> · Tope de la combinación: ${fd.topeCombinacion} pts · Pregrado reconocido: ${snapshot?.resumenFormacion?.pregradoReconocido ?? fd.pregrado.reconocido} · Posgrados reconocidos: ${fd.posgradoReconocido} de ${fd.posgradoBruto} potenciales (tope global ${fd.topeGlobal}).</p>`
       : ""
 
   const titulo = esTH
@@ -310,8 +398,8 @@ export function generarHTMLExpediente(
   <div class="header">
     <p class="inst">Universidad Militar Nueva Granada · CIARP</p>
     <h1>${titulo}</h1>
-    <p class="sub">Decreto 1279 de 2002 · Reglas ${esc(exp.reglasVersion)} · Expediente ${esc(exp.id)}${
-      segunda ? ` · Valoración ${exp.numeroValoracion ?? 2}` : ""
+    <p class="sub">Decreto 1279 de 2002 · Reglas ${esc(expDocumento.reglasVersion)} · Expediente ${esc(expDocumento.id)}${
+      snapshot || segunda ? ` · Valoración ${numeroSeleccionado}` : ""
     }</p>
     <span class="destino">${destino}</span>
   </div>
@@ -341,35 +429,36 @@ export function generarHTMLExpediente(
 
   <h2>Resultado de la valoración</h2>
   <div class="cat">
-    <div class="box"><div class="label">Categoría docente calculada</div><div class="value">${esc(etiquetaCategoria(r.categoriaCalculada))}</div><div class="label" style="margin-top:4px">${r.categoria} puntos asociados a la categoría</div></div>
+    <div class="box"><div class="label">Categoría docente calculada</div><div class="value">${esc(etiquetaCategoria(r.categoriaCalculada))}</div><div class="label" style="margin-top:4px">${puntosHistoricos("puntosCategoria", r.categoria)} puntos asociados a la categoría</div></div>
     <div class="box alt"><div class="label">Puntaje total</div><div class="value">${r.total.toFixed(2)} pts</div></div>
   </div>
   <table>
     <colgroup><col/><col style="width:28%"/></colgroup>
     <thead><tr><th>Componente</th><th class="num">Puntos reconocidos</th></tr></thead>
     <tbody>
-      <tr><td>Formación académica</td><td class="num">${r.formacion.toFixed(2)}</td></tr>
-      <tr><td>Categoría docente (${esc(etiquetaCategoria(r.categoriaCalculada))})</td><td class="num">${r.categoria.toFixed(2)}</td></tr>
+      <tr><td>Formación académica</td><td class="num">${puntosHistoricos("formacion", r.formacion)}</td></tr>
+      <tr><td>Categoría docente (${esc(etiquetaCategoria(r.categoriaCalculada))})</td><td class="num">${puntosHistoricos("puntosCategoria", r.categoria)}</td></tr>
       <tr><td>Experiencia calificada${
         r.experiencia.sinTope > r.experiencia.valor
           ? ` <span class="muted">(tope ${r.experiencia.tope} aplicado; calculado ${r.experiencia.sinTope.toFixed(2)})</span>`
           : ""
-      }</td><td class="num">${r.experiencia.valor.toFixed(2)}</td></tr>
+      }</td><td class="num">${puntosHistoricos("experiencia", r.experiencia.valor)}</td></tr>
       <tr><td>Productividad académica${
         r.productividad.sinTope > r.productividad.valor
           ? ` <span class="muted">(tope ${r.productividad.tope} aplicado; calculado ${r.productividad.sinTope.toFixed(2)})</span>`
           : ""
-      }</td><td class="num">${r.productividad.valor.toFixed(2)}</td></tr>
-      <tr class="total-row"><td>Puntaje total</td><td class="num">${r.total.toFixed(2)}</td></tr>
+      }</td><td class="num">${puntosHistoricos("productividad", r.productividad.valor)}</td></tr>
+      <tr class="total-row"><td>Puntaje total</td><td class="num">${puntosHistoricos("total", r.total)}</td></tr>
     </tbody>
   </table>
   ${histHTML}
+  ${detalleFaltanteHTML}
 
   ${leyenda ? `<h2>Convención de la segunda valoración</h2>${leyenda}` : ""}
 
   ${
-    exp.formacion.length
-      ? `<h2>Formación académica</h2>${detalleFormacionTH}
+    expDocumento.formacion.length || (snapshot?.registros.formacion ?? 0) > 0
+      ? `<h2>Formación académica</h2>${detalleFormacionTH}${!hayRegistrosDetalle && snapshot?.registros.formacion ? `<p class="note">Detalle de títulos no disponible en el cierre histórico.</p>` : ""}
   <table><colgroup><col style="width:40%"/><col style="width:30%"/><col style="width:17%"/><col style="width:13%"/></colgroup>
     <thead><tr><th>Título / nivel</th><th>Institución / lugar</th><th>Finalización</th><th class="num">Puntos</th></tr></thead>
     <tbody>${filaFormacion}</tbody>
@@ -378,8 +467,9 @@ export function generarHTMLExpediente(
   }
 
   ${
-    exp.experiencia.length
+    expDocumento.experiencia.length || (snapshot?.registros.experiencia ?? 0) > 0
       ? `<h2>Experiencia calificada</h2>
+  ${!hayRegistrosDetalle && snapshot?.registros.experiencia ? `<p class="note">Detalle de experiencias no disponible en el cierre histórico.</p>` : ""}
   <table><colgroup><col style="width:32%"/><col style="width:22%"/><col style="width:17%"/><col style="width:17%"/><col style="width:12%"/></colgroup>
     <thead><tr><th>Entidad / actividad</th><th>Periodo</th><th>Tiempo certificado</th><th>Tiempo reconocido</th><th class="num">Puntos</th></tr></thead>
     <tbody>${filaExp}</tbody>
@@ -389,8 +479,9 @@ export function generarHTMLExpediente(
   }
 
   ${
-    exp.productividad.length
+    expDocumento.productividad.length || (snapshot?.registros.productividad ?? 0) > 0
       ? `<h2>Productividad académica</h2>
+  ${!hayRegistrosDetalle && snapshot?.registros.productividad ? `<p class="note">Detalle de productos no disponible en el cierre histórico.</p>` : ""}
   <table><colgroup><col style="width:50%"/><col style="width:26%"/><col style="width:10%"/><col style="width:14%"/></colgroup>
     <thead><tr><th>Producto</th><th>ISSN / DOI</th><th class="num">Autores</th><th class="num">Puntos</th></tr></thead>
     <tbody>${filaProd}</tbody>
@@ -418,8 +509,10 @@ export function descargarDocumento(
   exp: Expediente,
   variante: VariantePDF,
   criterios: ConfigCategoriaEscalafon[] = DEFAULT_CRITERIOS_ESCALAFON,
+  parametros?: ParametrosValoracion,
+  numeroValoracion?: number,
 ) {
-  const html = generarHTMLExpediente(exp, variante, criterios)
+  const html = generarHTMLExpediente(exp, variante, criterios, parametros, numeroValoracion)
   const iframe = document.createElement("iframe")
   Object.assign(iframe.style, {
     position: "fixed",

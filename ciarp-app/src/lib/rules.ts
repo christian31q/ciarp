@@ -22,6 +22,30 @@ export type Categoria =
   | "Profesor Asociado"
   | "Profesor Titular";
 
+export interface ParametrosValoracion {
+  version: string;
+  vigencia: string;
+  tituloPregrado: number;
+  maxPosgrados: number;
+  categoriaAuxiliar: number;
+  categoriaAsistente: number;
+  categoriaAsociado: number;
+  categoriaTitular: number;
+  topeProductividadTitular: number;
+}
+
+export const DEFAULT_PARAMETROS_VALORACION: ParametrosValoracion = {
+  version: "parametros-v2026.1",
+  vigencia: "2026",
+  tituloPregrado: 178,
+  maxPosgrados: 140,
+  categoriaAuxiliar: 37,
+  categoriaAsistente: 58,
+  categoriaAsociado: 74,
+  categoriaTitular: 96,
+  topeProductividadTitular: 540,
+};
+
 export const CATEGORIAS: Categoria[] = [
   "Profesor Auxiliar",
   "Profesor Asistente",

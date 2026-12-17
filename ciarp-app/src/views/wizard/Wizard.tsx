@@ -37,6 +37,7 @@ import {
   fmtDuracion,
   hoyLocalISO,
   horasNum,
+  type ParametrosValoracion,
 } from "../../lib/rules";
 import {
   descFormacion,
@@ -53,6 +54,7 @@ import {
   puntajeProducto,
   requiereMatricula,
   resumenPuntaje,
+  snapshotValoracion,
   tieneMaestriaReconocida,
   useStore,
   type BitacoraEntry,
@@ -170,11 +172,13 @@ const DEDICACIONES = ["Tiempo completo", "Medio tiempo"] as const;
 function PanelPuntaje({
   exp,
   criterios,
+  parametros,
 }: {
   exp: Expediente;
   criterios: ConfigCategoriaEscalafon[];
+  parametros: ParametrosValoracion;
 }) {
-  const r = resumenPuntaje(exp, criterios);
+  const r = resumenPuntaje(exp, criterios, parametros);
   const pregrados = exp.formacion.filter((f) => f.nivel === "Pregrado" && esVigente(f));
   const filas = [
     { label: "Formación", valor: r.formacion },
@@ -1177,7 +1181,8 @@ function ChecklistEscalafon({
   set: SetFn;
   criterios: ConfigCategoriaEscalafon[];
 }) {
-  const r = resumenPuntaje(exp, criterios);
+  const { parametrosValoracion } = useStore();
+  const r = resumenPuntaje(exp, criterios, parametrosValoracion);
   const { escalafon } = r;
 
   const toggleManual = (id: string, checked: boolean) => {
@@ -1350,6 +1355,7 @@ function PasoExperiencia({
   onPendingChange: (pending: boolean) => void;
   criterios: ConfigCategoriaEscalafon[];
 }) {
+  const { parametrosValoracion } = useStore();
   const [form, setForm] = useState(false);
   const [editing, setEditing] = useState<Experiencia | null>(null);
   const [pendingEdit, setPendingEdit] = useState<Experiencia | null>(null);
@@ -1371,7 +1377,7 @@ function PasoExperiencia({
     setEditing(null);
   };
 
-  const res = resumenPuntaje(exp, criterios).experiencia;
+  const res = resumenPuntaje(exp, criterios, parametrosValoracion).experiencia;
   const porId = new Map(res.detalle.map((d) => [d.id, d]));
   const fechaMinima = fechaMinimaExperiencia(exp.formacion);
   const hayAntesPregrado = res.detalle.some((d) => d.estadoFecha === "antes_pregrado");
@@ -2005,6 +2011,7 @@ function PasoProductividad({
   onPendingChange: (pending: boolean) => void;
   criterios: ConfigCategoriaEscalafon[];
 }) {
+  const { parametrosValoracion } = useStore();
   const [form, setForm] = useState(false);
   const [editing, setEditing] = useState<Producto | null>(null);
   const [pendingEdit, setPendingEdit] = useState<Producto | null>(null);
@@ -2015,7 +2022,7 @@ function PasoProductividad({
     const revistaTxt = p.tipo === "Artículo" && p.titulo?.trim() && p.nombre?.trim() ? ` (${p.nombre})` : "";
     return `${p.tipo}: "${tituloMostrar}"${revistaTxt} · ${p.autores} autor(es) · ${pts > 0 ? pts.toFixed(2) + " pts" : "Pendiente pares"}`;
   });
-  const res = resumenPuntaje(exp, criterios).productividad;
+  const res = resumenPuntaje(exp, criterios, parametrosValoracion).productividad;
 
   const upsert = (p: Producto) => {
     col.guardar(p);
@@ -2226,9 +2233,10 @@ function PasoResumen({
   set: SetFn;
   criterios: ConfigCategoriaEscalafon[];
 }) {
+  const { parametrosValoracion } = useStore();
   const [traza, setTraza] = useState(false);
   const [calc, setCalc] = useState(false);
-  const r = resumenPuntaje(exp, criterios);
+  const r = resumenPuntaje(exp, criterios, parametrosValoracion);
   const fd = r.formacionDetalle;
   const d = exp.docente;
   const valorPuntoOk = PARAMS.valorPuntoDefinido;
@@ -2482,7 +2490,7 @@ function PasoResumen({
 // =====================================================================
 
 export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Expediente; onSalir: () => void; onVerValoraciones?: () => void }) {
-  const { guardar, usuario, criteriosEscalafon } = useStore();
+  const { guardar, usuario, criteriosEscalafon, parametrosValoracion } = useStore();
   const [exp, setExp] = useState<Expediente>(inicial);
   const [paso, setPaso] = useState(() => Math.max(...(inicial.pasosCompletados ?? [0]), 0));
 
@@ -2658,7 +2666,22 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
 
   const finalizar = async () => {
     if (guardandoRef.current) return;
-    const r2 = resumenPuntaje(exp, criteriosEscalafon);
+    const r2 = resumenPuntaje(exp, criteriosEscalafon, parametrosValoracion);
+    const fechaCierre = nowStr();
+    const fechaCorte = hoyLocalISO();
+    const cierreId =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `cierre-${exp.id}-${exp.numeroValoracion ?? 1}-${Date.now()}`;
+    const snapshot = snapshotValoracion(
+      exp,
+      usuario.nombre,
+      criteriosEscalafon,
+      parametrosValoracion,
+      cierreId,
+      fechaCierre,
+      fechaCorte,
+    );
     const entry: BitacoraEntry = {
       usuario: usuario.nombre,
       rol: usuario.rol,
@@ -2666,12 +2689,21 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
       accion: segunda ? `Finalización de la valoración ${exp.numeroValoracion}` : "Finalización de valoración",
       elemento: "Expediente",
       detalle: `Puntaje total: ${r2.total.toFixed(2)} pts · Formación: ${r2.formacion} · Categoría: ${etiquetaCategoria(r2.categoriaCalculada)} (${r2.categoria} pts) · Experiencia: ${r2.experiencia.valor} · Productividad: ${r2.productividad.valor}`,
+      cierreId,
     };
     const cerrado: Expediente = {
       ...exp,
       categoria: r2.categoriaCalculada,
       estado: "Completada",
       bitacora: [...exp.bitacora, entry],
+      historial: [
+        ...(exp.historial ?? []).filter((h) => h.numero !== snapshot.numero),
+        snapshot,
+      ],
+      cierreId,
+      fechaCierre,
+      fechaCorte,
+      parametrosConfigVersion: parametrosValoracion.version,
     };
     guardandoRef.current = true;
     setGuardando(true);
@@ -2695,7 +2727,7 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
     return <Exito exp={exito} onInicio={onSalir} onExportar={onVerValoraciones ?? onSalir} />;
   }
 
-  const r = resumenPuntaje(exp, criteriosEscalafon);
+  const r = resumenPuntaje(exp, criteriosEscalafon, parametrosValoracion);
 
   return (
     <div className="flex flex-col gap-6">
@@ -2735,7 +2767,7 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
       )}
 
       {/* Panel de puntaje en tiempo real */}
-      <PanelPuntaje exp={exp} criterios={criteriosEscalafon} />
+      <PanelPuntaje exp={exp} criterios={criteriosEscalafon} parametros={parametrosValoracion} />
 
       {paso === 0 && <PasoDatos exp={exp} set={set} errores={errores} />}
       {paso === 1 && <PasoFormacion exp={exp} set={set} bit={bit} onPendingChange={setFormPendiente} />}
