@@ -92,6 +92,8 @@ export function generarHTMLExpediente(
   const expDocumento: Expediente = snapshot
     ? {
         ...exp,
+        ...snapshot.datosCierre,
+        estado: "Completada",
         ...(hayRegistrosDetalle
           ? {
               formacion: registrosDetalle.formacion,
@@ -150,7 +152,7 @@ export function generarHTMLExpediente(
         total: snapshot.total,
       }
     : rCalculado
-  const d = exp.docente
+  const d = expDocumento.docente
   const esTH = variante === "th"
   const segunda = numeroSeleccionado > 1
   const fd = r.formacionDetalle
@@ -303,25 +305,26 @@ export function generarHTMLExpediente(
         ref: p.titulo?.trim() || p.nombre,
       })),
     ) +
-    (exp.observacionProfesor?.trim()
-      ? `<h3>Observación general para el profesor</h3><p class="comment">${escMultilinea(exp.observacionProfesor.trim())}</p>`
+    (expDocumento.observacionProfesor?.trim()
+      ? `<h3>Observación general para el profesor</h3><p class="comment">${escMultilinea(expDocumento.observacionProfesor.trim())}</p>`
       : "") +
-    (esTH && exp.comentario?.trim()
-      ? `<h3>Observación interna (Talento Humano)</h3><p class="comment">${escMultilinea(exp.comentario.trim())}</p>`
+    (esTH && expDocumento.comentario?.trim()
+      ? `<h3>Observación interna (Talento Humano)</h3><p class="comment">${escMultilinea(expDocumento.comentario.trim())}</p>`
       : "")
 
   const leyenda = segunda
     ? `<p class="legend"><span class="envio envio-primer">● Primer envío</span> <span class="envio envio-segundo">● Segundo envío</span> <span class="envio envio-excluido">● No tenido en cuenta</span> <span class="envio envio-reemplazado">● Reemplazado por corrección</span></p>`
     : ""
 
-  const hist = (exp.historial ?? [])
+  const anteriores = (exp.historial ?? []).filter((h) => h.numero <= numeroSeleccionado)
+  const hist = anteriores
     .map(
       (h) =>
         `<tr${h.numero === numeroSeleccionado ? " class=\"total-row\"" : ""}><td>Valoración ${h.numero} (${esc(h.fecha)})</td><td>${esc(h.categoria)}</td><td class="num">${puntosHistoricos("formacion", h.formacion)}</td><td class="num">${puntosHistoricos("experiencia", h.experiencia)}</td><td class="num">${puntosHistoricos("productividad", h.productividad)}</td><td class="num"><strong>${puntosHistoricos("total", h.total)}</strong></td></tr>`,
     )
     .join("")
   const histHTML =
-    (exp.historial ?? []).length > 1 && hist
+    anteriores.length > 1 && hist
       ? `<h2>Histórico de valoraciones</h2>
   <table><colgroup><col style="width:24%"/><col style="width:26%"/><col/><col/><col/><col/></colgroup>
     <thead><tr><th>Valoración</th><th>Categoría</th><th class="num">Formación</th><th class="num">Experiencia</th><th class="num">Productividad</th><th class="num">Total</th></tr></thead>
@@ -329,12 +332,14 @@ export function generarHTMLExpediente(
   </table>`
       : ""
 
+  const inicioSiguiente = exp.bitacora.findIndex((b) => b.accion === `Inicio de la valoración ${numeroSeleccionado + 1}`)
+  const eventos = inicioSiguiente < 0 ? exp.bitacora : exp.bitacora.slice(0, inicioSiguiente)
   const bitacora =
-    esTH && exp.bitacora.length
+    esTH && eventos.length
       ? `<h2>Información de validación (bitácora)</h2>
   <table><colgroup><col style="width:18%"/><col style="width:20%"/><col style="width:22%"/><col/></colgroup>
     <thead><tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr></thead>
-    <tbody>${exp.bitacora.map((b) => `<tr><td>${esc(b.fecha)}</td><td>${esc(b.usuario)}<br/><span class="muted">${esc(b.rol)}</span></td><td>${esc(b.accion)}<br/><span class="muted">${esc(b.elemento)}</span></td><td>${esc(b.detalle ?? "")}</td></tr>`).join("")}</tbody>
+    <tbody>${eventos.map((b) => `<tr><td>${esc(b.fecha)}</td><td>${esc(b.usuario)}<br/><span class="muted">${esc(b.rol)}</span></td><td>${esc(b.accion)}<br/><span class="muted">${esc(b.elemento)}</span></td><td>${esc(b.detalle ?? "")}</td></tr>`).join("")}</tbody>
   </table>`
       : ""
 
@@ -354,7 +359,7 @@ export function generarHTMLExpediente(
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <title>${esc(nombreArchivo(exp, variante))}</title>
+  <title>${esc(nombreArchivo(expDocumento, variante))}</title>
   <style>
     @page { size: A4; margin: 16mm 14mm; }
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -422,12 +427,13 @@ export function generarHTMLExpediente(
     }</span></div>
     ${
       esTH
-        ? `<div class="field"><label>Fecha de creación</label><span>${fmtFecha(exp.creado)}</span></div><div class="field"><label>Estado del proceso</label><span>${esc(exp.estado)}</span></div>`
+        ? `<div class="field"><label>Fecha de creación</label><span>${fmtFecha(exp.creado)}</span></div><div class="field"><label>Estado del proceso</label><span>${esc(expDocumento.estado)}</span></div>`
         : ""
     }
   </div>
 
   <h2>Resultado de la valoración</h2>
+  ${snapshot?.baseRecalculada ? '<p class="note">Base recalculada a partir del expediente disponible. No se encontró el puntaje del cierre original.</p>' : ""}
   <div class="cat">
     <div class="box"><div class="label">Categoría docente calculada</div><div class="value">${esc(etiquetaCategoria(r.categoriaCalculada))}</div><div class="label" style="margin-top:4px">${puntosHistoricos("puntosCategoria", r.categoria)} puntos asociados a la categoría</div></div>
     <div class="box alt"><div class="label">Puntaje total</div><div class="value">${r.total.toFixed(2)} pts</div></div>

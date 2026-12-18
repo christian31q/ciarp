@@ -21,13 +21,14 @@ import {
   Textarea,
   Toast,
 } from "../../components/ui";
+import { ProgramaAdscripcionSelect } from "../../components/ProgramaAdscripcionSelect";
 import { AccionesRegistro, EnvioBadge, LeyendaEnvios, tonoTexto } from "../../components/revision";
 import {
   CRITERIO_SIMULTANEIDAD,
   COP,
   HORAS_MAX_SEMANALES,
   PAISES,
-  PARAMS,
+  puntoVigente,
   PUNTOS_EXPERIENCIA_ANIO,
   duracionCalendario,
   etiquetaCategoria,
@@ -42,7 +43,9 @@ import {
 import {
   descFormacion,
   enSegundaValoracion,
+  esEducacionSuperior,
   esVigente,
+  expedienteVigente,
   fechaMinimaExperiencia,
   finEfectivo,
   fmtFecha,
@@ -66,8 +69,15 @@ import {
   type Producto,
   type SubtotalGrupo,
   type TrazaRevision,
+  type Sede,
 } from "../../lib/store";
-import { type ConfigCategoriaEscalafon } from "../../lib/escalafon";
+import {
+  facultadParaSede,
+  facultadesParaSede,
+  programaPorId,
+  programaValidoParaAdscripcion,
+} from "../../lib/catalogo-academico";
+import type { ConfigCategoriaEscalafon, ResultadoCriterio } from "../../lib/escalafon";
 import { normalizeDoi, type DoiMetadata } from "@/lib/doi";
 
 type BitFn = (accion: string, elemento: string, detalle?: string) => void;
@@ -138,7 +148,7 @@ function CorreccionAviso() {
   return (
     <div className="mb-4">
       <InlineAlert tone="info">
-        Estás registrando un certificado corregido (segundo envío). El registro original del primer envío se conservará como histórico y dejará de puntuar.
+        Edita los datos del registro anterior. Al guardar, solo la versión actualizada sumará puntos. El original quedará en el histórico.
       </InlineAlert>
     </div>
   );
@@ -154,14 +164,6 @@ function CampoObservacion({ value, onChange }: { value?: string; onChange: (v: s
   );
 }
 
-const FACULTADES = [
-  "Facultad de Ingeniería",
-  "Facultad de Medicina",
-  "Facultad de Ciencias Económicas",
-  "Facultad de Derecho",
-  "Facultad de Educación",
-  "Facultad de Estudios a Distancia",
-];
 const SEDES = ["Sede Calle 100", "Sede Cajicá", "Sede Medicina"] as const;
 const DEDICACIONES = ["Tiempo completo", "Medio tiempo"] as const;
 
@@ -288,8 +290,27 @@ function PasoDatos({
   errores: Record<string, string>;
 }) {
   const d = exp.docente;
+  const [avisoPrograma, setAvisoPrograma] = useState(false);
   const upd = (k: keyof typeof d, v: string) =>
     set((e) => ({ ...e, docente: { ...e.docente, [k]: v } }));
+  const facultades = facultadesParaSede(d.sede);
+  const actualizarAdscripcion = (cambio: Partial<Expediente["docente"]>) => {
+    const docente = { ...d, ...cambio };
+    if (cambio.sede && cambio.sede !== d.sede && cambio.facultad === undefined) {
+      docente.facultad = facultadParaSede(d.facultad, cambio.sede);
+    }
+    const cambioCombinacion =
+      (cambio.sede !== undefined && cambio.sede !== d.sede) ||
+      (cambio.facultad !== undefined && cambio.facultad !== d.facultad);
+    const programaInvalidado = Boolean(
+      cambioCombinacion &&
+      d.programaId &&
+      programaValidoParaAdscripcion(d.programaId, docente.sede, docente.facultad) === false,
+    );
+    if (programaInvalidado) docente.programaId = undefined;
+    if (cambioCombinacion) setAvisoPrograma(programaInvalidado);
+    set((e) => ({ ...e, docente: { ...e.docente, ...docente } }));
+  };
 
   return (
     <div className="flex flex-col gap-8">
@@ -306,17 +327,39 @@ function PasoDatos({
             <Input value={d.identificacion} error={!!errores.identificacion} onChange={(e) => upd("identificacion", e.target.value)} />
           </Field>
           <Field label="Facultad" required error={errores.facultad}>
-            <Select value={d.facultad} error={!!errores.facultad} onChange={(e) => upd("facultad", e.target.value)}>
+            <Select value={d.facultad} error={!!errores.facultad} onChange={(e) => actualizarAdscripcion({ facultad: e.target.value })}>
               <option value="">Seleccionar facultad…</option>
-              {FACULTADES.map((f) => <option key={f}>{f}</option>)}
+              {d.facultad && !facultades.some((facultad) => facultad.nombre === d.facultad) && (
+                <option value={d.facultad}>{d.facultad} (registro anterior)</option>
+              )}
+              {facultades.map((facultad) => (
+                <option key={facultad.id} value={facultad.nombre}>{facultad.nombre}</option>
+              ))}
             </Select>
           </Field>
           <Field label="Sede" required error={errores.sede}>
-            <Select value={d.sede} error={!!errores.sede} onChange={(e) => upd("sede", e.target.value)}>
+            <Select
+              value={d.sede}
+              error={!!errores.sede}
+              onChange={(e) => actualizarAdscripcion({ sede: e.target.value as Sede | "" })}
+            >
               <option value="">Seleccionar sede…</option>
               {SEDES.map((s) => <option key={s}>{s}</option>)}
             </Select>
           </Field>
+          <div className="md:col-span-2">
+            <ProgramaAdscripcionSelect
+              sede={d.sede}
+              facultad={d.facultad}
+              value={d.programaId}
+              onChange={(programaId) => actualizarAdscripcion({ programaId })}
+            />
+            {avisoPrograma && (
+              <InlineAlert tone="warning">
+                El programa anterior ya no corresponde a esta sede y facultad. Se limpió la selección; elige un programa nuevo.
+              </InlineAlert>
+            )}
+          </div>
         </div>
       </section>
 
@@ -762,7 +805,8 @@ function ListaFormacion({
   exp: Expediente;
   acciones: (f: Formacion) => ReactNode;
 }) {
-  const fd = motorFormacion(exp.formacion.filter(esVigente));
+  const { parametrosValoracion } = useStore();
+  const fd = motorFormacion(exp.formacion.filter(esVigente), parametrosValoracion);
   const porId = new Map(exp.formacion.map((f) => [f.id, f]));
   const segunda = enSegundaValoracion(exp);
   const fueraDelCalculo = exp.formacion.filter((f) => !esVigente(f));
@@ -1040,7 +1084,16 @@ function FormExperiencia({
           <Input value={e.entidad} error={!!err.entidad} onChange={(ev) => setE({ ...e, entidad: ev.target.value })} />
         </Field>
         <Field label="Tipo de actividad" required hint="Determina los puntos por año según el Decreto 1279.">
-          <Select value={e.nivel} onChange={(ev) => setE({ ...e, nivel: ev.target.value as Experiencia["nivel"] })}>
+          <Select
+            value={e.nivel}
+            onChange={(ev) => setE({
+              ...e,
+              nivel: ev.target.value as Experiencia["nivel"],
+              educacionSuperior: undefined,
+              docenteInvestigador: false,
+              docenciaMilitar: false,
+            })}
+          >
             {NIVELES_EXP.map((n) => <option key={n}>{n}</option>)}
           </Select>
         </Field>
@@ -1119,6 +1172,54 @@ function FormExperiencia({
           </label>
         </Field>
 
+        <fieldset className="flex flex-col gap-2 rounded-lg border border-border-soft px-4 py-3 md:col-span-2">
+          <legend className="px-1 text-[13px] font-semibold text-navy">Periodo certificado para el escalafón</legend>
+          {e.nivel === "Docencia universitaria" && (
+            <label className="flex items-start gap-2 text-[13px] text-text-primary">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 shrink-0 accent-navy"
+                checked={e.docenciaMilitar === true}
+                onChange={(ev) => {
+                  setE({
+                    ...e,
+                    docenciaMilitar: ev.target.checked,
+                    educacionSuperior: e.docenteInvestigador ? true : e.educacionSuperior,
+                  });
+                }}
+              />
+              Docencia militar en un instituto de formación o centro de capacitación o educación de las Fuerzas Militares
+            </label>
+          )}
+          <label className="flex items-start gap-2 text-[13px] text-text-primary">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4 shrink-0 accent-navy"
+              checked={esEducacionSuperior(e)}
+              onChange={(ev) => setE({
+                ...e,
+                educacionSuperior: ev.target.checked,
+                docenteInvestigador: ev.target.checked && e.docenteInvestigador,
+              })}
+            />
+            Experiencia en educación superior
+          </label>
+          <label className="flex items-start gap-2 text-[13px] text-text-primary has-disabled:text-text-secondary">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4 shrink-0 accent-navy"
+              disabled={!esEducacionSuperior(e)}
+              checked={esEducacionSuperior(e) && e.docenteInvestigador === true}
+              onChange={(ev) => setE({ ...e, docenteInvestigador: ev.target.checked })}
+            />
+            El certificado acredita el cargo de docente investigador durante este periodo
+          </label>
+          <p className="text-[12px] text-text-secondary">
+            {esPorHoras
+              ? "Para los requisitos de tiempo completo o medio tiempo, selecciona la dedicación que acredite el certificado."
+              : "Si el cargo cubre solo parte del periodo, registra los tramos por separado."}
+          </p>
+        </fieldset>
         {dur && dur.totalDias > 0 && (
           <div className="md:col-span-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[8px] border border-border-soft bg-bg px-4 py-2">
             <span className="text-[12px] font-medium uppercase tracking-wide text-text-secondary">Duración calculada</span>
@@ -1172,6 +1273,57 @@ function FormExperiencia({
   );
 }
 
+function RequisitoEscalafon({
+  item: { criterio, cumple, detalle, acreditado },
+  onVerificar,
+}: {
+  item: ResultadoCriterio;
+  onVerificar: (id: string, checked: boolean) => void;
+}) {
+  if (acreditado !== undefined) {
+    return (
+      <li>
+        <label className={`flex cursor-pointer items-start gap-2 rounded-md border p-2 text-text-primary ${
+          cumple ? "border-success bg-success-bg" : "border-border-soft bg-surface"
+        }`}>
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 shrink-0 accent-navy"
+            checked={acreditado}
+            onChange={(ev) => onVerificar(criterio.id, ev.target.checked)}
+          />
+          <span>
+            {criterio.descripcion}
+            {criterio.tipo !== "manual" && (
+              <span className={`mt-0.5 block text-[11px] ${cumple ? "text-success" : "text-text-secondary"}`}>
+                {detalle}
+                {acreditado && !cumple && (
+                  <span className="mt-1 block font-medium text-warning">
+                    Requisito pendiente. Revisa la formación y los periodos marcados como docencia militar.
+                  </span>
+                )}
+              </span>
+            )}
+          </span>
+        </label>
+      </li>
+    );
+  }
+  return (
+    <li className="flex items-start gap-2">
+      {cumple ? (
+        <CheckCircle2 aria-label="Cumple" className="mt-0.5 size-4 shrink-0 text-success" />
+      ) : (
+        <XCircle aria-label="Pendiente" className="mt-0.5 size-4 shrink-0 text-text-secondary" />
+      )}
+      <div>
+        <p className="text-text-primary">{criterio.descripcion}</p>
+        <p className="text-[11px] text-text-secondary">{detalle}</p>
+      </div>
+    </li>
+  );
+}
+
 function ChecklistEscalafon({
   exp,
   set,
@@ -1184,6 +1336,9 @@ function ChecklistEscalafon({
   const { parametrosValoracion } = useStore();
   const r = resumenPuntaje(exp, criterios, parametrosValoracion);
   const { escalafon } = r;
+  const usaArticulo26 = escalafon.categorias.some((cat) =>
+    cat.items.some(({ criterio }) => criterio.tipo === "ingreso_art26"),
+  );
 
   const toggleManual = (id: string, checked: boolean) => {
     set((prev) => ({
@@ -1201,7 +1356,7 @@ function ChecklistEscalafon({
         <div>
           <h3 className="text-[16px] font-semibold text-navy">Lista de chequeo — Requisitos de escalafón</h3>
           <p className="text-[12px] text-text-secondary">
-            Evaluación automática en tiempo real según el Decreto 1279 y el reglamento interno. Los criterios son configurables desde Administración.
+            CIARP calcula los años con las fechas y la dedicación de las experiencias registradas. Marca solo las acreditaciones que tengan soporte.
           </p>
         </div>
         <span
@@ -1215,6 +1370,45 @@ function ChecklistEscalafon({
         </span>
       </div>
 
+      {usaArticulo26 && (
+        <details className="mb-4 rounded-lg border border-border-soft bg-bg/50 px-3 py-2 text-[12px] text-text-secondary">
+          <summary className="cursor-pointer font-semibold text-navy">
+            Acuerdo 04 de 2004 · Requisitos generales y cómputo de años
+          </summary>
+          <div className="mt-2 flex flex-col gap-2">
+            <p>
+              El digitador avala por separado las condiciones de vinculación, reputación y trayectoria del art. 26.
+              CIARP verifica la formación registrada y la convalidación de títulos extranjeros. El posgrado es
+              preferente para Auxiliar y obligatorio desde Asistente.
+            </p>
+            <label className="flex cursor-pointer items-start gap-2 text-text-primary">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 shrink-0 accent-navy"
+                checked={exp.verificacionesEscalafon?.["art26-oficial"] === true}
+                onChange={(ev) => toggleManual("art26-oficial", ev.target.checked)}
+              />
+              Se acredita el grado de capitán u oficial superior de las Fuerzas Militares o de la Policía Nacional como alternativa al título profesional (art. 26.1).
+            </label>
+            <p>
+              TC significa tiempo completo y MT, medio tiempo. Para los arts. 43 a 45 se cuenta la duración certificada
+              a TC o MT, una sola vez por requisito. Para el puntaje de experiencia se aplican equivalencias a TC.
+            </p>
+            <p>
+              La exención por talento joven del art. 42 se limita a su numeral 2. La del art. 26 concierne a los
+              numerales 2 y 5 de ese artículo y se verifica en el ingreso.
+              Para acreditar años de docencia militar, selecciona «Docencia universitaria» y marca el periodo
+              de las Fuerzas Militares. Si también corresponde a educación superior, indícalo en ese registro.
+            </p>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-navy underline">
+              <a href="https://umng.edu.co/wp-content/uploads/2026/03/Reglamento-docente.pdf#page=6" target="_blank" rel="noreferrer">Reglamento docente, art. 26</a>
+              <a href="https://umng.edu.co/wp-content/uploads/2026/03/Reglamento-docente.pdf#page=10" target="_blank" rel="noreferrer">Reglamento docente, arts. 42–45</a>
+              <a href="https://www.cancilleria.gov.co/normograma/compilacion/docs/decreto_1070_2015.htm" target="_blank" rel="noreferrer">Decreto 1495 de 2002, compilado en el Decreto 1070 de 2015</a>
+              <a href="https://www.funcionpublica.gov.co/eva/gestornormativo/norma_pdf.php?i=5356#page=3" target="_blank" rel="noreferrer">Decreto 1279 de 2002, arts. 8 y 9</a>
+            </div>
+          </div>
+        </details>
+      )}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {escalafon.categorias.map((cat) => {
           const esAsignada = escalafon.categoriaAsignada === cat.categoria;
@@ -1265,29 +1459,7 @@ function ChecklistEscalafon({
 
               <ul className="mt-2 flex flex-col gap-2 text-[12px]">
                 {obligatorios.map((it) => (
-                  <li key={it.criterio.id} className="flex items-start gap-2">
-                    {it.cumple ? (
-                      <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
-                    ) : (
-                      <XCircle className="mt-0.5 size-4 shrink-0 text-text-secondary" />
-                    )}
-                    <div className="flex-1">
-                      {it.criterio.tipo === "manual" ? (
-                        <label className="flex cursor-pointer items-start gap-2">
-                          <input
-                            type="checkbox"
-                            className="mt-0.5 size-4 shrink-0 accent-navy"
-                            checked={!!exp.verificacionesEscalafon?.[it.criterio.id]}
-                            onChange={(ev) => toggleManual(it.criterio.id, ev.target.checked)}
-                          />
-                          <span className="text-text-primary">{it.criterio.descripcion}</span>
-                        </label>
-                      ) : (
-                        <p className="text-text-primary">{it.criterio.descripcion}</p>
-                      )}
-                      <p className="text-[11px] text-text-secondary">{it.detalle}</p>
-                    </div>
-                  </li>
+                  <RequisitoEscalafon key={it.criterio.id} item={it} onVerificar={toggleManual} />
                 ))}
 
                 {Array.from(gruposMap.entries()).map(([gKey, items]) => {
@@ -1298,36 +1470,14 @@ function ChecklistEscalafon({
                       className="rounded-[8px] border border-border-soft bg-bg/70 p-2.5"
                     >
                       <p className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-navy">
-                        <span>Requisitos alternativos (cumplir al menos uno)</span>
+                        <span>Cumplir al menos una alternativa</span>
                         <span className={cumpleGrupo ? "text-success" : "text-text-secondary"}>
                           {cumpleGrupo ? "Cumple" : "Pendiente"}
                         </span>
                       </p>
                       <ul className="flex flex-col gap-1.5">
                         {items.map((it) => (
-                          <li key={it.criterio.id} className="flex items-start gap-2">
-                            {it.cumple ? (
-                              <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-success" />
-                            ) : (
-                              <XCircle className="mt-0.5 size-3.5 shrink-0 text-text-secondary" />
-                            )}
-                            <div className="flex-1">
-                              {it.criterio.tipo === "manual" ? (
-                                <label className="flex cursor-pointer items-start gap-2">
-                                  <input
-                                    type="checkbox"
-                                    className="mt-0.5 size-3.5 shrink-0 accent-navy"
-                                    checked={!!exp.verificacionesEscalafon?.[it.criterio.id]}
-                                    onChange={(ev) => toggleManual(it.criterio.id, ev.target.checked)}
-                                  />
-                                  <span className="text-text-primary">{it.criterio.descripcion}</span>
-                                </label>
-                              ) : (
-                                <p className="text-text-primary">{it.criterio.descripcion}</p>
-                              )}
-                              <p className="text-[11px] text-text-secondary">{it.detalle}</p>
-                            </div>
-                          </li>
+                          <RequisitoEscalafon key={it.criterio.id} item={it} onVerificar={toggleManual} />
                         ))}
                       </ul>
                     </li>
@@ -1434,6 +1584,14 @@ function PasoExperiencia({
                         <p className="text-[12px] text-text-secondary">
                           {r.nivel} · {r.dedicacion} ({horasMostrar} h/sem)
                         </p>
+                        {esEducacionSuperior(r) && (
+                          <p className="text-[12px] font-medium text-navy">
+                            Educación superior{r.docenteInvestigador === true && " · Docente investigador"}
+                          </p>
+                        )}
+                        {r.docenciaMilitar && r.nivel === "Docencia universitaria" && (
+                          <p className="text-[12px] font-medium text-navy">Docencia militar</p>
+                        )}
                         {det?.estadoFecha === "antes_pregrado" && (
                           <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-semibold text-orange-800">
                             <AlertTriangle className="size-3" /> Anterior al grado del pregrado (0 pts en tramo previo)
@@ -1607,7 +1765,7 @@ function FormProducto({
   const tituloActual = p.tipo === "Artículo" ? (p.titulo ?? "").trim() : p.nombre.trim();
   const doiActualNorm = normalizeDoi(p.doi ?? "").toLowerCase();
   const dup = existentes.some((x) => {
-    if (x.id === p.id) return false;
+    if (x.id === p.id || x.id === p.reemplazaA || !esVigente(x)) return false;
     const doiExistente = normalizeDoi(x.doi ?? x.issnSecundario ?? "").toLowerCase();
     if (doiActualNorm && doiExistente && doiActualNorm === doiExistente) return true;
     const tituloExistente = (x.titulo?.trim() || x.nombre).trim().toLowerCase();
@@ -2239,9 +2397,9 @@ function PasoResumen({
   const r = resumenPuntaje(exp, criterios, parametrosValoracion);
   const fd = r.formacionDetalle;
   const d = exp.docente;
-  const valorPuntoOk = PARAMS.valorPuntoDefinido;
+  const punto = exp.estado === "Completada" ? exp : puntoVigente(parametrosValoracion.valoresPunto);
   const factorDed = d.dedicacion === "Medio tiempo" ? 0.5 : 1;
-  const estimativo = r.total * exp.valorPunto * factorDed;
+  const estimativo = r.total * punto.valorPunto * factorDed;
   const filas = [
     { k: "Formación académica", v: r.formacion },
     { k: "Categoría docente", v: r.categoria },
@@ -2282,7 +2440,7 @@ function PasoResumen({
               <tbody>
                 {(exp.historial ?? []).map((h) => (
                   <tr key={h.numero} className="border-b border-border-soft">
-                    <td className="py-2">Valoración {h.numero}<span className="block text-[11px] text-text-secondary">{h.fecha}</span></td>
+                    <td className="py-2">Valoración {h.numero}<span className="block text-[11px] text-text-secondary">{h.baseRecalculada ? "Base recalculada" : h.fecha}</span></td>
                     <td className="py-2">{h.categoria}</td>
                     <td className="py-2 text-right tabular-nums">{h.formacion.toFixed(2)}</td>
                     <td className="py-2 text-right tabular-nums">{h.experiencia.toFixed(2)}</td>
@@ -2311,6 +2469,7 @@ function PasoResumen({
             ["Identificación", d.identificacion],
             ["Facultad", d.facultad],
             ["Sede", d.sede || "—"],
+            ["Programa académico de adscripción", programaPorId(d.programaId)?.nombre ?? "—"],
             ["Tipo de vinculación", "Docente de planta"],
             ["Dedicación", d.dedicacion || "—"],
             ["Categoría", etiquetaCategoria(r.categoriaCalculada)],
@@ -2426,11 +2585,11 @@ function PasoResumen({
 
       <Card className="p-5">
         <h3 className="mb-3 text-[16px] font-semibold text-navy">Estimativo salarial</h3>
-        {valorPuntoOk ? (
+        {punto.valorPunto > 0 ? (
           <div className="flex flex-col gap-2 text-[14px]">
             <div className="flex justify-between">
-              <span className="text-text-secondary">Valor del punto vigente (parámetro configurado)</span>
-              <span className="tabular-nums font-medium">{COP(exp.valorPunto)}</span>
+              <span className="text-text-secondary">Valor del punto {punto.vigenciaPunto && `· Vigencia ${punto.vigenciaPunto}`}</span>
+              <span className="tabular-nums font-medium">{COP(punto.valorPunto)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-text-secondary">Proporcionalidad de dedicación</span>
@@ -2441,11 +2600,11 @@ function PasoResumen({
               <span className="tabular-nums text-[16px] font-bold text-navy">{COP(estimativo)}</span>
             </div>
             <p className="mt-2 text-[12px] text-text-secondary">
-              Valor de demostración. No corresponde a un acto administrativo ni a un valor monetario oficial vigente.
+              Este estimativo es informativo y no constituye un acto administrativo.
             </p>
           </div>
         ) : (
-          <InlineAlert tone="warning">No es posible completar el estimativo porque falta un parámetro vigente.</InlineAlert>
+          <InlineAlert tone="warning">Falta configurar el valor del punto de {punto.vigenciaPunto} en Parámetros de valoración. El puntaje se calcula con normalidad.</InlineAlert>
         )}
       </Card>
 
@@ -2513,6 +2672,7 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
     setExp((prev) => ({ ...prev, bitacora: [...prev.bitacora, entry] }));
   };
   const [maxPaso, setMaxPaso] = useState(() => {
+    if (enSegundaValoracion(inicial)) return PASOS.length - 1;
     if (inicial.pasosCompletados?.length) return Math.max(...inicial.pasosCompletados);
     if (inicial.productividad.length) return 4;
     if (inicial.experiencia.length) return 3;
@@ -2579,6 +2739,7 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
     };
     const next: Expediente = {
       ...base,
+      ...(!opciones?.mantenerEstado ? puntoVigente(parametrosValoracion.valoresPunto) : {}),
       estado: opciones?.mantenerEstado ? base.estado : ("En proceso" as const),
       pasosCompletados: Array.from(new Set([...(base.pasosCompletados ?? []), paso])).sort(),
       bitacora: opciones?.silencioso ? base.bitacora : [...base.bitacora, entry],
@@ -2594,6 +2755,8 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
         ...prev,
         id: saved.id,
         version: saved.version,
+        valorPunto: saved.valorPunto,
+        vigenciaPunto: saved.vigenciaPunto,
         bitacora: saved.bitacora,
       }));
       setEstadoGuardado("saved");
@@ -2649,12 +2812,13 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
     const fx: string[] = [];
     if (!exp.docente.nombre) fx.push("Complete los datos básicos del docente.");
     if (!exp.docente.sede) fx.push("Seleccione la sede del docente.");
-    const paresPend = exp.productividad.filter((p) => p.requierePares && p.conceptoPares !== "Registrado");
+    const vigentes = expedienteVigente(exp);
+    const paresPend = vigentes.productividad.filter((p) => p.requierePares && p.conceptoPares !== "Registrado");
     if (paresPend.length) fx.push(`${paresPend.length} producto(s) pendiente(s) de concepto de pares.`);
-    const convalPend = exp.formacion.filter(pendienteConvalidacion);
+    const convalPend = vigentes.formacion.filter(pendienteConvalidacion);
     if (convalPend.length)
       fx.push(`${convalPend.length} título(s) internacional(es) pendiente(s) de convalidación en Colombia.`);
-    const prodSinPais = exp.productividad.filter((p) => p.ambito === "Internacional" && !p.pais);
+    const prodSinPais = vigentes.productividad.filter((p) => p.ambito === "Internacional" && !p.pais);
     if (prodSinPais.length)
       fx.push(`${prodSinPais.length} producto(s) internacional(es) sin país indicado.`);
     const sinMat = pregradosSinMatricula(exp);
@@ -2693,6 +2857,7 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
     };
     const cerrado: Expediente = {
       ...exp,
+      ...puntoVigente(parametrosValoracion.valoresPunto),
       categoria: r2.categoriaCalculada,
       estado: "Completada",
       bitacora: [...exp.bitacora, entry],
@@ -2728,24 +2893,28 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
   }
 
   const r = resumenPuntaje(exp, criteriosEscalafon, parametrosValoracion);
+  const anterior = exp.historial?.find((h) => h.numero === (exp.numeroValoracion ?? 1) - 1);
+  const diferencia = anterior ? Number((r.total - anterior.total).toFixed(2)) : 0;
 
   return (
     <div className="flex flex-col gap-6">
-      <Card className="px-5 py-5 md:px-8">
-        <Stepper
-          paso={paso}
-          maxPaso={maxPaso}
-          onGoto={(i) => {
-            if (i <= maxPaso && i !== paso) {
-              if (formPendiente) {
-                setDestinoPendiente(i);
-                return;
+      <div data-wizard-progress className="sticky top-16 z-[25] -my-2 bg-bg py-2">
+        <Card className="px-3 py-3 sm:px-5 md:px-8">
+          <Stepper
+            paso={paso}
+            maxPaso={maxPaso}
+            onGoto={(i) => {
+              if (i <= maxPaso && i !== paso) {
+                if (formPendiente) {
+                  setDestinoPendiente(i);
+                  return;
+                }
+                irAPaso(i);
               }
-              irAPaso(i);
-            }
-          }}
-        />
-      </Card>
+            }}
+          />
+        </Card>
+      </div>
 
       <div>
         <p className="text-[13px] font-semibold uppercase tracking-wide text-text-secondary">
@@ -2757,10 +2926,17 @@ export function Wizard({ inicial, onSalir, onVerValoraciones }: { inicial: Exped
       {segunda && (
         <Card className="flex flex-col gap-2 border-blue-700/30 bg-blue-50/50 px-5 py-4">
           <p className="flex items-center gap-2 text-[14px] font-semibold text-blue-900">
-            <History className="size-4" /> Segunda valoración en curso
+            <History className="size-4" /> {exp.numeroValoracion === 2 ? "Segunda valoración" : `Valoración ${exp.numeroValoracion}`} en curso
           </p>
+          {anterior && !anterior.camposAusentes?.includes("total") && (
+            <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm tabular-nums text-navy" aria-live="polite">
+              <span>{anterior.baseRecalculada ? "Base recalculada" : `Valoración ${anterior.numero}`} <strong>{anterior.total.toFixed(2)} pts</strong></span>
+              <span>Actual <strong>{r.total.toFixed(2)} pts</strong></span>
+              <span>Diferencia <strong>{diferencia > 0 ? "+" : ""}{diferencia.toFixed(2)} pts</strong></span>
+            </div>
+          )}
           <p className="text-[13px] text-text-secondary">
-            Los registros del primer envío se conservan. Puedes añadir certificados nuevos, reemplazar registros con certificados corregidos o marcarlos como «No tenido en cuenta». El resultado de la primera valoración queda en el histórico.
+            Puedes ir directamente a cualquier paso para actualizar o añadir registros. Solo los registros vigentes suman puntos. La valoración anterior se conserva en el histórico.
           </p>
           <LeyendaEnvios />
         </Card>

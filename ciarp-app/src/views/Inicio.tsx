@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { GraduationCap, Landmark, Plus, Search, ShieldCheck, X, Pencil } from "lucide-react";
 import { descargarDocumento } from "../lib/pdf";
 import { etiquetaCategoria } from "../lib/rules";
-import { Button, Card, Drawer, EmptyState, Field, Input, Select, StatusBadge } from "../components/ui";
+import { Button, Card, Drawer, EmptyState, Field, InlineAlert, Input, Select, StatusBadge } from "../components/ui";
+import { ProgramaAdscripcionSelect } from "../components/ProgramaAdscripcionSelect";
 import {
   fmtFecha,
   nowStr,
@@ -12,17 +13,18 @@ import {
   type Expediente,
   type Sede,
 } from "../lib/store";
+import {
+  FACULTADES_CATALOGO,
+  facultadParaSede,
+  facultadCoincide,
+  facultadesParaSede,
+  normalizarBusquedaCatalogo,
+  programaPorId,
+  programaValidoParaAdscripcion,
+} from "../lib/catalogo-academico";
 
 const POR_PAGINA = 10;
 const SEDES = ["Todas", "Sede Calle 100", "Sede Cajicá", "Sede Medicina"] as const;
-const FACULTADES_LISTA = [
-  "Facultad de Ingeniería",
-  "Facultad de Medicina",
-  "Facultad de Ciencias Económicas",
-  "Facultad de Derecho",
-  "Facultad de Educación",
-  "Facultad de Estudios a Distancia",
-];
 
 // --------------------------- Bitácora visual ---------------------------
 
@@ -74,6 +76,26 @@ function AdminEditDocente({
   const { usuario } = useStore();
   const [d, setD] = useState({ ...exp.docente });
   const [err, setErr] = useState<Record<string, string>>({});
+  const [avisoPrograma, setAvisoPrograma] = useState(false);
+  const facultades = facultadesParaSede(d.sede);
+
+  const actualizarAdscripcion = (cambio: Partial<Expediente["docente"]>) => {
+    const docente = { ...d, ...cambio };
+    if (cambio.sede && cambio.sede !== d.sede && cambio.facultad === undefined) {
+      docente.facultad = facultadParaSede(d.facultad, cambio.sede);
+    }
+    const cambioCombinacion =
+      (cambio.sede !== undefined && cambio.sede !== d.sede) ||
+      (cambio.facultad !== undefined && cambio.facultad !== d.facultad);
+    const programaInvalidado = Boolean(
+      cambioCombinacion &&
+      d.programaId &&
+      !programaValidoParaAdscripcion(d.programaId, docente.sede, docente.facultad),
+    );
+    if (programaInvalidado) docente.programaId = undefined;
+    if (cambioCombinacion) setAvisoPrograma(programaInvalidado);
+    setD(docente);
+  };
 
   const guardar = () => {
     const e: Record<string, string> = {};
@@ -88,6 +110,11 @@ function AdminEditDocente({
     if (d.identificacion !== exp.docente.identificacion) cambios.push(`Identificación: "${exp.docente.identificacion}" → "${d.identificacion}"`);
     if (d.facultad !== exp.docente.facultad) cambios.push(`Facultad: "${exp.docente.facultad}" → "${d.facultad}"`);
     if (d.sede !== exp.docente.sede) cambios.push(`Sede: "${exp.docente.sede}" → "${d.sede}"`);
+    if (d.programaId !== exp.docente.programaId) {
+      cambios.push(
+        `Programa de adscripción: "${programaPorId(exp.docente.programaId)?.nombre ?? exp.docente.programaId ?? "—"}" → "${programaPorId(d.programaId)?.nombre ?? d.programaId ?? "—"}"`,
+      );
+    }
     if (d.dedicacion !== exp.docente.dedicacion) cambios.push(`Dedicación: "${exp.docente.dedicacion}" → "${d.dedicacion}"`);
 
     const entry: BitacoraEntry = {
@@ -115,19 +142,40 @@ function AdminEditDocente({
           <Input value={d.identificacion} error={!!err.identificacion} onChange={(e) => setD({ ...d, identificacion: e.target.value })} />
         </Field>
         <Field label="Facultad">
-          <Select value={d.facultad} onChange={(e) => setD({ ...d, facultad: e.target.value })}>
+          <Select value={d.facultad} onChange={(e) => actualizarAdscripcion({ facultad: e.target.value })}>
             <option value="">Seleccione…</option>
-            {FACULTADES_LISTA.map((f) => <option key={f}>{f}</option>)}
+            {d.facultad && !facultades.some((facultad) => facultad.nombre === d.facultad) && (
+              <option value={d.facultad}>{d.facultad} (registro anterior)</option>
+            )}
+            {facultades.map((facultad) => (
+              <option key={facultad.id} value={facultad.nombre}>{facultad.nombre}</option>
+            ))}
           </Select>
         </Field>
         <Field label="Sede">
-          <Select value={d.sede} onChange={(e) => setD({ ...d, sede: e.target.value as Sede | "" })}>
+          <Select
+            value={d.sede}
+            onChange={(e) => actualizarAdscripcion({ sede: e.target.value as Sede | "" })}
+          >
             <option value="">Seleccione…</option>
             <option>Sede Calle 100</option>
             <option>Sede Cajicá</option>
             <option>Sede Medicina</option>
           </Select>
         </Field>
+        <div className="md:col-span-2">
+          <ProgramaAdscripcionSelect
+            sede={d.sede}
+            facultad={d.facultad}
+            value={d.programaId}
+            onChange={(programaId) => actualizarAdscripcion({ programaId })}
+          />
+          {avisoPrograma && (
+            <InlineAlert tone="warning">
+              El programa anterior ya no corresponde a esta sede y facultad. Se limpió la selección; elige un programa nuevo.
+            </InlineAlert>
+          )}
+        </div>
         <Field label="Dedicación">
           <Select
             value={d.dedicacion === "Horas semanales" ? "" : d.dedicacion}
@@ -217,6 +265,7 @@ function DetalleDrawer({
                   ["Identificación", exp.docente.identificacion],
                   ["Facultad", exp.docente.facultad],
                   ["Sede", exp.docente.sede || "—"],
+                  ["Programa académico de adscripción", programaPorId(exp.docente.programaId)?.nombre ?? "—"],
                   ["Tipo de vinculación", "Docente de planta"],
                   ["Dedicación", exp.docente.dedicacion || "—"],
                   ["Categoría calculada", etiquetaCategoria(r.categoriaCalculada)],
@@ -329,8 +378,21 @@ export function Inicio({
   const verActual = ver ? expedientes.find((e) => e.id === ver.id) ?? ver : null;
 
   const facultades = useMemo(
-    () => ["Todas", ...new Set(expedientes.map((e) => e.docente.facultad).filter(Boolean))],
-    [expedientes]
+    () => [
+      "Todas",
+      ...FACULTADES_CATALOGO.map((facultad) => facultad.nombre),
+      ...new Set(
+        expedientes
+          .map((expediente) => expediente.docente.facultad)
+          .filter((nombre) =>
+            nombre &&
+            !FACULTADES_CATALOGO.some((facultad) =>
+              normalizarBusquedaCatalogo(facultad.nombre) === normalizarBusquedaCatalogo(nombre),
+            ),
+          ),
+      ),
+    ],
+    [expedientes],
   );
 
   const enProceso = expedientes.filter((e) => e.estado === "En proceso").length;
@@ -338,13 +400,19 @@ export function Inicio({
 
   const filtrados = useMemo(() => {
     let arr = expedientes.filter((e) => {
+      const consulta = normalizarBusquedaCatalogo(q);
       const okQ =
-        !q ||
-        e.docente.nombre.toLowerCase().includes(q.toLowerCase()) ||
-        e.id.toLowerCase().includes(q.toLowerCase());
+        !consulta ||
+        [
+          e.docente.nombre,
+          e.id,
+          e.docente.facultad,
+          programaPorId(e.docente.programaId)?.nombre ?? "",
+        ].some((texto) => normalizarBusquedaCatalogo(texto).includes(consulta));
       const okEstado = e.estado === filtroEstado;
       const okSede = filtroSede === "Todas" || e.docente.sede === filtroSede;
-      const okFac = filtroFacultad === "Todas" || e.docente.facultad === filtroFacultad;
+      const okFac = filtroFacultad === "Todas" ||
+        facultadCoincide(e.docente.facultad, filtroFacultad, e.docente.sede);
       const okDed = filtroDedicacion === "Todas" || e.docente.dedicacion === filtroDedicacion;
       const okDesde = !filtroFechaDesde || e.creado >= filtroFechaDesde;
       const okHasta = !filtroFechaHasta || e.creado <= filtroFechaHasta;
@@ -503,7 +571,7 @@ export function Inicio({
                           <button onClick={() => setVer(e)} className="text-[13px] font-semibold text-navy hover:underline">Ver</button>
                           {e.estado === "En proceso" && (esDigitador || esAdmin) && (
                             <button onClick={() => onContinuar(e.id)} className="text-[13px] font-semibold text-navy hover:underline">
-                              {esAdmin ? "Editar" : "Continuar"}
+                              Editar
                             </button>
                           )}
                         </div>

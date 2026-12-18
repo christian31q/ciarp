@@ -5,6 +5,7 @@ import {
 } from "@/lib/mongodb";
 import { getCurrentUser } from "@/lib/server-auth";
 import type { Expediente } from "@/src/lib/store";
+import { aplicarPuntoVigente } from "@/lib/valor-punto";
 import {
   filtroVisibilidad,
   generarIdExpediente,
@@ -64,6 +65,7 @@ export async function POST(request: Request) {
     delete copia.esDemo;
     delete copia.version;
     const limpio = copia as unknown as Expediente;
+    await aplicarPuntoVigente(db, limpio);
 
     const now = new Date().toISOString();
     const stored: StoredExpediente = {

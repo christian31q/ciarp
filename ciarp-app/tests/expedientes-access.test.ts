@@ -87,6 +87,22 @@ describe("validateExpediente", () => {
     expect(validateExpediente(expedienteValido)).toBe(true);
   });
 
+  it("valida que un programa nuevo corresponda a la facultad y sede", () => {
+    const conPrograma = {
+      ...expedienteValido,
+      docente: {
+        ...expedienteValido.docente,
+        facultad: "Facultad de Ingeniería (Bogotá)",
+        programaId: "ingenieria-en-multimedia",
+      },
+    };
+    expect(validateExpediente(conPrograma)).toBe(true);
+    expect(validateExpediente({
+      ...conPrograma,
+      docente: { ...conPrograma.docente, sede: "Sede Medicina" },
+    })).toBe(false);
+  });
+
   it("rechaza valores que no son objetos", () => {
     expect(validateExpediente(null)).toBe(false);
     expect(validateExpediente([])).toBe(false);

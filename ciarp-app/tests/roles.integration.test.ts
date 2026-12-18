@@ -78,6 +78,7 @@ type ExpedienteLeido = {
   id: string;
   version: number;
   estado: string;
+  docente: { facultad: string; sede: string; programaId?: string };
   bitacora: { usuario: string; rol: string; accion: string; detalle?: string }[];
 };
 
@@ -94,7 +95,8 @@ function expedienteNuevo(id = "VAL-2026-9999") {
     docente: {
       nombre: "Docente de prueba",
       identificacion: "123456",
-      facultad: "Ingeniería",
+      facultad: "Facultad de Ingeniería (Bogotá)",
+      programaId: "ingenieria-en-multimedia",
       dedicacion: "Tiempo completo",
       sede: "Sede Calle 100",
     },
@@ -248,20 +250,52 @@ describe("Plan C — matriz de roles sobre expedientes", () => {
     expect(creado.id).not.toBe("ID-INVENTADO");
     expect(creado.esDemo).toBeUndefined();
     idA = creado.id;
+
+    const reabierto = await leerExpediente(idA, cookieA);
+    expect(reabierto.docente).toMatchObject({
+      facultad: "Facultad de Ingeniería (Bogotá)",
+      sede: "Sede Calle 100",
+      programaId: "ingenieria-en-multimedia",
+    });
+    const almacenado = await db.collection("expedientes").findOne({ id: idA });
+    expect(almacenado?.docente).toMatchObject({
+      programaId: "ingenieria-en-multimedia",
+    });
   });
 
   it("una segunda creación recibe un id distinto y consecutivo", async () => {
+    const experiencia = {
+      id: "periodo-1",
+      entidad: "UMNG",
+      nivel: "Docencia universitaria",
+      vinculo: "Planta",
+      dedicacion: "Medio tiempo",
+      horas: "20",
+      inicio: "2015-01-01",
+      fin: "2019-12-31",
+      educacionSuperior: true,
+      docenteInvestigador: true,
+      docenciaMilitar: true,
+    };
     const res = await expedientesPOST(
       peticion("/api/expedientes", {
         method: "POST",
         cookie: cookieB,
-        body: expedienteNuevo(),
+        body: {
+          ...expedienteNuevo(),
+          experiencia: [experiencia],
+          verificacionesEscalafon: { "aux-talento-joven": true },
+        },
       }),
     );
     expect(res.status).toBe(201);
     const creado = (await res.json()) as { id: string };
     expect(creado.id).not.toBe(idA);
     idB = creado.id;
+    expect(await leerExpediente(idB, cookieB)).toMatchObject({
+      experiencia: [experiencia],
+      verificacionesEscalafon: { "aux-talento-joven": true },
+    });
   });
 
   it("el administrador no puede crear expedientes (403)", async () => {
@@ -352,9 +386,13 @@ describe("Plan C — matriz de roles sobre expedientes", () => {
       { params: Promise.resolve({ id: idA }) },
     );
     expect(res.status).toBe(200);
-    const guardado = (await res.json()) as { version: number; docente: { nombre: string } };
+    const guardado = (await res.json()) as {
+      version: number;
+      docente: { nombre: string; programaId?: string };
+    };
     expect(guardado.version).toBe(2);
     expect(guardado.docente.nombre).toBe("Nombre actualizado");
+    expect(guardado.docente.programaId).toBe("ingenieria-en-multimedia");
   });
 
   it("rechaza una escritura con versión obsoleta (409) y devuelve la vigente", async () => {
@@ -660,6 +698,75 @@ describe("restablecimiento de contraseña", () => {
   });
 });
 
+describe("vigencia del punto y segunda valoración", () => {
+  it("actualiza valores por año como administrador sin perder parámetros anteriores", async () => {
+    const route = await import("@/app/api/parametros-valoracion/route");
+    const { DEFAULT_PARAMETROS_VALORACION } = await import("@/src/lib/rules");
+    const url = "/api/parametros-valoracion";
+    const dig = await iniciarSesion("dig.a@test.co");
+    const admin = await iniciarSesion("admin.same@test.co");
+    const inicial = await route.PUT(peticion(url, {
+      method: "PUT", cookie: admin.cookie, body: { parametros: DEFAULT_PARAMETROS_VALORACION },
+    }));
+    expect(inicial.status).toBe(200);
+    const anterior: Partial<typeof DEFAULT_PARAMETROS_VALORACION> = { ...DEFAULT_PARAMETROS_VALORACION, tituloPregrado: 179 };
+    delete anterior.valoresPunto;
+    await db.collection<{ _id: string }>("parametros_valoracion").replaceOne({ _id: "default" }, anterior);
+    const consultar = async () => (await (await route.GET(peticion(url, { cookie: dig.cookie }))).json()).parametros;
+    const original = await consultar();
+    expect(original.valoresPunto["2026"]).toBe(23924);
+    expect(original.tituloPregrado).toBe(179);
+    expect(original._id).toBeUndefined();
+    const guardar = (cookie: string, valoresPunto: Record<string, number>) =>
+      route.PUT(peticion(url, { method: "PUT", cookie, body: { parametros: { ...original, valoresPunto } } }));
+    expect((await guardar(dig.cookie, { "2027": 25000 })).status).toBe(403);
+    expect((await guardar(admin.cookie, { "2027": 0 })).status).toBe(400);
+    expect((await guardar(admin.cookie, { "2027": 23.924 })).status).toBe(400);
+    expect((await guardar(admin.cookie, { "27": 25000 })).status).toBe(400);
+    expect((await guardar(admin.cookie, { "2027": 25000 })).status).toBe(200);
+    expect((await consultar()).valoresPunto).toEqual({ "2026": 23924, "2027": 25000 });
+    expect((await guardar(admin.cookie, { "2027": 25100 })).status).toBe(409);
+  });
+
+  it("conserva el primer cierre al guardar y volver a leer la segunda valoración", async () => {
+    const { iniciarSiguienteValoracion, snapshotValoracion } = await import("@/src/lib/store");
+    const { vigenciaActual } = await import("@/src/lib/rules");
+    const { cookie } = await iniciarSesion("dig.a@test.co");
+    const creado = await expedientesPOST(peticion("/api/expedientes", {
+      method: "POST", cookie, body: expedienteNuevo(),
+    }));
+    const exp = await creado.json();
+    expect(exp.vigenciaPunto).toBe(vigenciaActual());
+    const route = await import("@/app/api/parametros-valoracion/route");
+    const config = await (await route.GET(peticion("/api/parametros-valoracion", { cookie }))).json();
+    expect(exp.valorPunto).toBe(config.parametros.valoresPunto[vigenciaActual()] ?? 0);
+    const enviar = async (body: unknown) => {
+      const respuesta = await expedientePUT(peticion("/api/expedientes/" + exp.id, {
+        method: "PUT", cookie, body,
+      }), { params: Promise.resolve({ id: exp.id }) });
+      expect(respuesta.status).toBe(200);
+      return respuesta.json();
+    };
+    exp.productividad = [{ id: "p", tipo: "Libro", nombre: "Libro", autores: 1, requierePares: false, reconocido: 5 }];
+    const primero = await enviar({ ...exp, estado: "Completada", cierreId: "primero", fechaCorte: "2026-11-01",
+      historial: [snapshotValoracion(exp, "Digitador")], valorPunto: 1 });
+    const siguiente = iniciarSiguienteValoracion(primero, { nombre: "Digitador", rol: "Digitador" });
+    const copia = await enviar(siguiente);
+    expect(copia.productividad).toEqual(exp.productividad);
+    expect(await leerExpediente(exp.id, cookie)).not.toHaveProperty("cierreId");
+    copia.productividad[0].reconocido = 8;
+    copia.historial[0].total = 900;
+    copia.historial.push(snapshotValoracion(copia, "Digitador"));
+    await enviar({ ...copia, estado: "Completada", cierreId: "segundo" });
+    const final = await leerExpediente(exp.id, cookie);
+    expect(final).toMatchObject({
+      numeroValoracion: 2, cierreId: "segundo", historial: [
+        { numero: 1, total: 5, valorPunto: exp.valorPunto }, { numero: 2, total: 8, valorPunto: exp.valorPunto },
+      ],
+    });
+  });
+});
+
 describe("criterios de escalafón (CRUD Administrador)", () => {
   it("requiere sesión para consultar y solo permite al Administrador modificarlos", async () => {
     const criteriosRoute = await import("@/app/api/criterios-escalafon/route");
@@ -687,6 +794,34 @@ describe("criterios de escalafón (CRUD Administrador)", () => {
 
     const custom = structuredClone(DEFAULT_CRITERIOS_ESCALAFON);
     custom[0].articulo = "Artículo 42 (modificado)";
+    // Reproduce una base que aún guarda la plantilla anterior de Titular.
+    custom[3] = {
+      categoria: "Profesor Titular",
+      articulo: "Decreto 1279",
+      descripcion: "Criterios base para categoría Profesor Titular (editables en Administración).",
+      criterios: [
+        {
+          id: "tit-doctorado",
+          descripcion: "Poseer título de Doctorado vigente y convalidado.",
+          tipo: "titulo_doctorado",
+          activo: true,
+        },
+        {
+          id: "tit-exp-total",
+          descripcion: "Acreditar al menos 8 años equivalentes TC de experiencia calificada.",
+          tipo: "exp_total",
+          minimo: 8,
+          activo: true,
+        },
+        {
+          id: "tit-prod",
+          descripcion: "Acreditar al menos 2 productos académicos vigentes registrados.",
+          tipo: "productividad_min",
+          minimo: 2,
+          activo: true,
+        },
+      ],
+    };
     const putAdmin = await criteriosRoute.PUT(
       peticion("/api/criterios-escalafon", {
         method: "PUT",
@@ -705,5 +840,6 @@ describe("criterios de escalafón (CRUD Administrador)", () => {
     };
     expect(data.personalizado).toBe(true);
     expect(data.criterios[0].articulo).toBe("Artículo 42 (modificado)");
+    expect(data.criterios[3]).toEqual(DEFAULT_CRITERIOS_ESCALAFON[3]);
   });
 });

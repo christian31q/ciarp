@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AppShell, type Route } from "./components/Layout";
-import { StoreProvider, nuevoExpediente, resumenPuntaje, useStore, type Expediente, type UsuarioSistema, nowStr } from "./lib/store";
-import { etiquetaCategoria, type ParametrosValoracion } from "./lib/rules";
-import { type ConfigCategoriaEscalafon } from "./lib/escalafon";
+import { StoreProvider, iniciarSiguienteValoracion, nuevoExpediente, useStore, type Expediente, type UsuarioSistema, nowStr } from "./lib/store";
 import { Login } from "./views/Login";
 import { Inicio } from "./views/Inicio";
 import { Wizard } from "./views/wizard/Wizard";
@@ -20,15 +18,6 @@ const TITULOS: Record<Route, string> = {
   ayuda: "Ayuda",
 };
 
-function resumenPuntajeTxt(
-  e: Expediente,
-  criterios: ConfigCategoriaEscalafon[],
-  parametros: ParametrosValoracion,
-): string {
-  const r = resumenPuntaje(e, criterios, parametros);
-  return `${r.total.toFixed(2)} pts · ${etiquetaCategoria(r.categoriaCalculada)}`;
-}
-
 function Aplicacion({ onLogout }: { onLogout: () => void }) {
   const { expedientes, usuario, guardar, criteriosEscalafon, parametrosValoracion } = useStore();
   const esDigitador = usuario.rol === "Digitador";
@@ -43,14 +32,14 @@ function Aplicacion({ onLogout }: { onLogout: () => void }) {
     if (r === "configuracion") setConfigTab(tab ?? "Perfil");
     if (r === "wizard") {
       if (usuario.rol !== "Digitador") return; // solo digitadores crean
-      setWizardExp(nuevoExpediente());
+      setWizardExp(nuevoExpediente(parametrosValoracion));
     }
     setRoute(r);
   };
 
   const nuevaValoracion = () => {
     if (usuario.rol !== "Digitador") return;
-    setWizardExp(nuevoExpediente());
+    setWizardExp(nuevoExpediente(parametrosValoracion));
     setRoute("wizard");
   };
 
@@ -112,26 +101,8 @@ function Aplicacion({ onLogout }: { onLogout: () => void }) {
     operacionEnCurso.current = true;
     setOperacion("segunda");
     setErrorOperacion(null);
-    const numero = (e.numeroValoracion ?? 1) + 1;
-    const reabierto: Expediente = {
-      ...e,
-      estado: "En proceso",
-      numeroValoracion: numero,
-      historial: [...(e.historial ?? [])],
-      parametrosConfigVersion: parametrosValoracion.version,
-      bitacora: [
-        ...e.bitacora,
-        {
-          usuario: usuario.nombre,
-          rol: usuario.rol,
-          fecha: nowStr(),
-          accion: `Inicio de la valoración ${numero}`,
-          elemento: "Expediente",
-          detalle: `Resultado anterior conservado en el histórico: ${resumenPuntajeTxt(e, criteriosEscalafon, parametrosValoracion)}.`,
-        },
-      ],
-    };
     try {
+      const reabierto = iniciarSiguienteValoracion(e, usuario, criteriosEscalafon, parametrosValoracion);
       const saved = await guardar(reabierto);
       setWizardExp(saved);
       setRoute("wizard");

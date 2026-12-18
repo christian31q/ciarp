@@ -125,6 +125,14 @@ export function StoreProvider({
       });
     }
     const saved = data as Expediente;
+    // Una vigencia puede haberse actualizado desde otra sesión mientras se
+    // diligenciaba el borrador. Usa el valor que acaba de confirmar el servidor.
+    const anio = saved.vigenciaPunto;
+    if (saved.estado === "En proceso" && anio && saved.valorPunto > 0) {
+      setParametrosValoracion((prev) => prev.valoresPunto[anio] === saved.valorPunto
+        ? prev
+        : { ...prev, valoresPunto: { ...prev.valoresPunto, [anio]: saved.valorPunto } });
+    }
     setPersistidos((prev) => {
       const index = prev.findIndex((item) => item.id === saved.id);
       return index === -1 ? [saved, ...prev] : prev.map((item, i) => (i === index ? saved : item));

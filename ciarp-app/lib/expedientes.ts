@@ -1,6 +1,7 @@
 import type { BitacoraEntry, Expediente } from "@/src/lib/store";
 import type { Db, ObjectId } from "mongodb";
 import { DEFAULT_EXPEDIENTES_COLLECTION } from "@/lib/mongodb";
+import { programaValidoParaAdscripcion } from "@/src/lib/catalogo-academico";
 
 export type StoredExpediente = Expediente & {
   _id?: ObjectId;
@@ -17,6 +18,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function validateExpediente(value: unknown): value is Expediente {
   if (!isRecord(value)) return false;
   const docente = value.docente;
+  const programaId = isRecord(docente) ? docente.programaId : undefined;
   return (
     typeof value.id === "string" &&
     value.id.length <= 100 &&
@@ -26,6 +28,10 @@ export function validateExpediente(value: unknown): value is Expediente {
     typeof docente.facultad === "string" &&
     typeof docente.dedicacion === "string" &&
     typeof docente.sede === "string" &&
+    (programaId === undefined ||
+      (typeof programaId === "string" &&
+        programaId.length <= 200 &&
+        programaValidoParaAdscripcion(programaId, docente.sede, docente.facultad))) &&
     ["En proceso", "Completada"].includes(String(value.estado)) &&
     Array.isArray(value.formacion) &&
     Array.isArray(value.experiencia) &&
@@ -35,7 +41,10 @@ export function validateExpediente(value: unknown): value is Expediente {
     typeof value.reglasVersion === "string" &&
     typeof value.valorPunto === "number" &&
     typeof value.creado === "string" &&
-    (value.historial === undefined || Array.isArray(value.historial)) &&
+    (value.numeroValoracion === undefined ||
+      (typeof value.numeroValoracion === "number" && Number.isSafeInteger(value.numeroValoracion) && value.numeroValoracion > 0)) &&
+    (value.historial === undefined || (Array.isArray(value.historial) &&
+      value.historial.every((h) => isRecord(h) && Number.isSafeInteger(h.numero)))) &&
     (value.cierreId === undefined || typeof value.cierreId === "string") &&
     (value.fechaCierre === undefined || typeof value.fechaCierre === "string") &&
     (value.fechaCorte === undefined || typeof value.fechaCorte === "string") &&
@@ -142,6 +151,7 @@ const CAMPOS_DOCENTE: [string, keyof Expediente["docente"]][] = [
   ["Identificación", "identificacion"],
   ["Facultad", "facultad"],
   ["Sede", "sede"],
+  ["Programa de adscripción", "programaId"],
   ["Dedicación", "dedicacion"],
 ];
 

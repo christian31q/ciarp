@@ -107,10 +107,9 @@ export function AccionesRegistro({
             <button
               type="button"
               onClick={onReemplazar}
-              className={`${btn} text-blue-800`}
+              className={`${btn} rounded-md border border-blue-800/40 bg-white px-2.5 py-1.5 text-blue-800`}
             >
-              <RefreshCw className="size-3" /> Reemplazar con certificado
-              corregido
+              <Pencil className="size-3" /> Actualizar registro
             </button>
             <button
               type="button"

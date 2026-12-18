@@ -4,13 +4,15 @@ import {
   type DetalleExperiencia,
   FACTOR_TIPO_ARTICULO,
   FORMATION_RULES,
-  PARAMS,
+  puntoVigente,
+  VALORES_PUNTO_INICIALES,
   PUNTOS_ARTICULO,
   PUNTOS_FORMACION,
   PUNTOS_PRODUCTO_MAX,
   REGLAS_VERSION,
   TOPE_EXPERIENCIA,
   TOPE_PRODUCTIVIDAD,
+  aniosCertificados,
   esTituloIngenieria,
   factorAutores,
   hoyLocalISO,
@@ -31,6 +33,9 @@ import {
   evaluarEscalafon,
   type ConfigCategoriaEscalafon,
 } from "./escalafon";
+
+import { conservarCierre, datosCierre } from "./datos-cierre";
+import { diagnosticarHistorico } from "../../lib/migracion-historicos";
 
 // --------------------------- Roles y usuarios ---------------------------
 
@@ -104,6 +109,9 @@ export interface Experiencia extends TrazaRevision {
   entidad: string;
   cargo?: string;
   nivel: NivelExp;
+  educacionSuperior?: boolean;
+  docenteInvestigador?: boolean;
+  docenciaMilitar?: boolean;
   vinculo: string;
   // "Tiempo parcial" se conserva solo para registros anteriores.
   dedicacion: "Tiempo completo" | "Medio tiempo" | "Horas semanales" | "Tiempo parcial";
@@ -143,6 +151,10 @@ export type EstadoGeneral = "En proceso" | "Completada";
 
 // Instantánea de una valoración cerrada (histórico de la primera valoración).
 export interface SnapshotValoracion {
+  valorPunto?: number;
+  vigenciaPunto?: string;
+  datosCierre?: Pick<Expediente, "docente" | "comentario" | "observacionProfesor" | "verificacionesEscalafon">;
+  baseRecalculada?: boolean;
   numero: number;
   fecha: string;
   usuario: string;
@@ -197,6 +209,7 @@ export interface Expediente {
     nombre: string;
     identificacion: string;
     facultad: string;
+    programaId?: string;
     dedicacion: "Tiempo completo" | "Medio tiempo" | "Horas semanales" | "";
     horasDedicacion?: string;
     sede: Sede | "";
@@ -219,6 +232,7 @@ export interface Expediente {
   estado: EstadoGeneral;
   reglasVersion: string;
   valorPunto: number;
+  vigenciaPunto?: string;
   creado: string;
   bitacora: BitacoraEntry[];
   pasosCompletados?: number[];
@@ -836,6 +850,45 @@ function horasExperiencia(e: Experiencia): number {
   return horasNum(e.horas);
 }
 
+export function esEducacionSuperior(e: Experiencia): boolean {
+  if (e.educacionSuperior !== undefined) return e.educacionSuperior === true;
+  return e.nivel === "Docencia universitaria" && e.docenciaMilitar !== true;
+}
+
+function periodosEscalafon(experiencias: Experiencia[], desde: string | undefined) {
+  const certificados = experiencias
+    .filter((e) => horasExperiencia(e) > 0)
+    .map((e) => ({
+      ...e,
+      inicio: desde && e.inicio && e.inicio < desde ? desde : e.inicio,
+      fin: finEfectivo(e),
+    }));
+  const periodos = certificados.filter((e) => e.dedicacion === "Tiempo completo" || e.dedicacion === "Medio tiempo");
+  const superior = periodos.filter(esEducacionSuperior);
+  const docencia = superior.filter((e) => e.nivel === "Docencia universitaria");
+  const docenciaDireccion = superior.filter((e) =>
+    e.nivel === "Docencia universitaria" || e.nivel === "Dirección académica",
+  );
+  const investigacion = periodos.filter((e) => e.nivel === "Investigación");
+  const militar = certificados.filter((e) => e.nivel === "Docencia universitaria" && e.docenciaMilitar === true);
+  const tiempoCompleto = (e: Experiencia) => e.dedicacion === "Tiempo completo";
+
+  // Art. 42: cada periodo cuenta al 50 % y solo los de TC aportan la otra mitad.
+  const docenciaAuxiliar = (aniosCertificados(docenciaDireccion) +
+    aniosCertificados(docenciaDireccion.filter(tiempoCompleto))) / 2;
+  return {
+    docenciaAuxiliar,
+    profesional: aniosCertificados(certificados.filter((e) => e.nivel === "Profesional calificada (no docente)")),
+    investigacionTC: aniosCertificados(investigacion.filter(tiempoCompleto)),
+    docenciaSuperior: aniosCertificados(docencia),
+    investigacion: aniosCertificados(investigacion),
+    educacionSuperior: aniosCertificados(superior),
+    docenteInvestigador: aniosCertificados(superior.filter((e) => e.docenteInvestigador === true)),
+    docenciaMilitarTC: aniosCertificados(militar.filter(tiempoCompleto)),
+    docenciaMilitar: aniosCertificados(militar),
+  };
+}
+
 export function puntajeExperiencia(
   exp: Experiencia[],
   cat: Categoria | "",
@@ -926,11 +979,12 @@ export function resumenPuntaje(
     }
   }
 
-  const formacionValida = e.formacion.filter((f) => !pendienteConvalidacion(f));
+  const formacionValida = e.formacion.filter((f) => f.lugar !== "Exterior" || f.convalidado === "Sí");
   const escalafon = evaluarEscalafon(
     {
       formacionValida,
       aniosTC,
+      periodos: periodosEscalafon(e.experiencia, limiteFechaExperiencia(formacionValida)?.fechaHabilitante),
       productosVigentesCount: e.productividad.length,
       verificacionesManuales: expediente.verificacionesEscalafon ?? {},
     },
@@ -960,7 +1014,7 @@ export function resumenPuntaje(
   };
 }
 
-// Instantánea del resultado actual (se guarda al iniciar la segunda valoración).
+// Instantánea independiente de las ediciones de la siguiente valoración.
 export function snapshotValoracion(
   e: Expediente,
   usuario: string,
@@ -982,7 +1036,9 @@ export function snapshotValoracion(
   const v = expedienteVigente(e);
   return {
     numero: e.numeroValoracion ?? 1,
-    fecha: nowStr(),
+    ...puntoVigente(parametros.valoresPunto, fechaCorte.slice(0, 4)),
+    datosCierre: datosCierre(e),
+    fecha: fechaCierre,
     usuario,
     categoria: r.categoriaCalculada || "No asignado",
     puntosCategoria: r.categoria,
@@ -1017,11 +1073,70 @@ export function snapshotValoracion(
         puntos: puntajeProducto(item),
       })),
     },
-    registrosDetalle: {
+    registrosDetalle: structuredClone({
       formacion: v.formacion,
       experiencia: v.experiencia,
       productividad: v.productividad,
-    },
+    }),
+  };
+}
+
+export function iniciarSiguienteValoracion(
+  original: Expediente,
+  usuario: Pick<UsuarioSistema, "nombre" | "rol">,
+  criterios = DEFAULT_CRITERIOS_ESCALAFON,
+  parametros = DEFAULT_PARAMETROS_VALORACION,
+): Expediente {
+  const anterior = original.numeroValoracion ?? 1;
+  const numero = anterior + 1;
+  const copia = structuredClone(original);
+  const historial = copia.historial ?? [];
+  let cierre = historial.find((h) => h.numero === anterior);
+  if (!cierre) {
+    // Expedientes anteriores al histórico. Priorizar la evidencia de la bitácora.
+    const respaldo = diagnosticarHistorico(original).find((h) => h.numero === anterior);
+    if (respaldo?.accion === "completar" && respaldo.snapshot && !respaldo.snapshot.camposAusentes?.includes("total")) {
+      cierre = respaldo.snapshot;
+    } else {
+      cierre = {
+        ...snapshotValoracion(original, usuario.nombre, criterios, parametros, original.cierreId,
+          original.fechaCierre ?? "", original.fechaCorte ?? hoyLocalISO()),
+        baseRecalculada: true,
+        estadoMigracion: "revision",
+        valorPunto: original.valorPunto,
+        vigenciaPunto: original.vigenciaPunto,
+      };
+    }
+  }
+  const base = conservarCierre(original, cierre);
+  const detalle = base.registrosDetalle;
+  // Los registros originales se editan mediante una copia. Nunca sumar el
+  // puntaje histórico al resultado del motor ni duplicar filas al abrir.
+  if (detalle) {
+    copia.formacion = structuredClone(detalle.formacion ?? copia.formacion);
+    copia.experiencia = structuredClone(detalle.experiencia ?? copia.experiencia);
+    copia.productividad = structuredClone(detalle.productividad ?? copia.productividad);
+  }
+  delete copia.cierreId;
+  delete copia.fechaCierre;
+  delete copia.fechaCorte;
+  return {
+    ...copia,
+    ...structuredClone(base.datosCierre),
+    ...puntoVigente(parametros.valoresPunto),
+    estado: "En proceso",
+    numeroValoracion: numero,
+    historial: [...historial.filter((h) => h.numero !== anterior), base],
+    parametrosConfigVersion: parametros.version,
+    pasosCompletados: [0],
+    bitacora: [...copia.bitacora, {
+      usuario: usuario.nombre,
+      rol: usuario.rol,
+      fecha: nowStr(),
+      accion: `Inicio de la valoración ${numero}`,
+      elemento: "Expediente",
+      detalle: `${base.baseRecalculada ? "Base recalculada" : "Valoración " + anterior} · ${base.total.toFixed(2)} pts. Se copiaron los registros para revisión.`,
+    }],
   };
 }
 
@@ -1159,7 +1274,7 @@ const demo: Expediente[] = [
     comentario: "",
     estado: "En proceso",
     reglasVersion: REGLAS_VERSION,
-    valorPunto: PARAMS.valorPuntoConfigurado,
+    valorPunto: VALORES_PUNTO_INICIALES["2026"],
     creado: "2026-09-03",
     bitacora: [
       bit("Creación de expediente", "Datos básicos", "Nombre: Laura Marcela Rincón Torres · Sede: Sede Calle 100"),
@@ -1287,7 +1402,7 @@ const demo: Expediente[] = [
     comentario: "",
     estado: "En proceso",
     reglasVersion: REGLAS_VERSION,
-    valorPunto: PARAMS.valorPuntoConfigurado,
+    valorPunto: VALORES_PUNTO_INICIALES["2026"],
     creado: "2026-09-03",
     bitacora: [
       bit("Creación de expediente", "Datos básicos", "Nombre: Andrés Felipe Cárdenas Mejía · Sede: Sede Cajicá"),
@@ -1421,7 +1536,7 @@ const demo: Expediente[] = [
     comentario: "",
     estado: "En proceso",
     reglasVersion: REGLAS_VERSION,
-    valorPunto: PARAMS.valorPuntoConfigurado,
+    valorPunto: VALORES_PUNTO_INICIALES["2026"],
     creado: "2026-09-03",
     bitacora: [
       bit("Creación de expediente", "Datos básicos", "Nombre: Natalia Andrea Salazar Gómez · Sede: Sede Calle 100"),
@@ -1531,7 +1646,7 @@ const demo: Expediente[] = [
     comentario: "",
     estado: "En proceso",
     reglasVersion: REGLAS_VERSION,
-    valorPunto: PARAMS.valorPuntoConfigurado,
+    valorPunto: VALORES_PUNTO_INICIALES["2026"],
     creado: "2026-09-03",
     bitacora: [
       bit("Creación de expediente", "Datos básicos", "Nombre: Camilo Esteban Pardo León · Sede: Sede Cajicá"),
@@ -1673,7 +1788,7 @@ const demo: Expediente[] = [
     comentario: "Expediente revisado y completado. Concepto de pares registrado para libro derivado de investigación.",
     estado: "Completada",
     reglasVersion: REGLAS_VERSION,
-    valorPunto: PARAMS.valorPuntoConfigurado,
+    valorPunto: VALORES_PUNTO_INICIALES["2026"],
     creado: "2026-07-15",
     bitacora: [
       bit("Creación de expediente", "Datos básicos", "Nombre: Juliana Marcela Herrera Castro · Sede: Sede Calle 100"),
@@ -1786,7 +1901,7 @@ const demo: Expediente[] = [
     comentario: "Expediente completo con productividad académica extensa. Tope de productividad aplicado según categoría calculada.",
     estado: "Completada",
     reglasVersion: REGLAS_VERSION,
-    valorPunto: PARAMS.valorPuntoConfigurado,
+    valorPunto: VALORES_PUNTO_INICIALES["2026"],
     creado: "2026-06-21",
     bitacora: [
       bit("Creación de expediente", "Datos básicos", "Nombre: Ricardo Andrés Molina Vélez · Sede: Sede Cajicá"),
@@ -1961,7 +2076,7 @@ const demo: Expediente[] = [
     comentario: "Expediente completado. Dedicación: Medio tiempo.",
     estado: "Completada",
     reglasVersion: REGLAS_VERSION,
-    valorPunto: PARAMS.valorPuntoConfigurado,
+    valorPunto: VALORES_PUNTO_INICIALES["2026"],
     creado: "2026-05-02",
     bitacora: [
       bit("Creación de expediente", "Datos básicos", "Nombre: María Fernanda Torres Ruiz · Sede: Sede Calle 100"),
@@ -2094,7 +2209,7 @@ const demo: Expediente[] = [
     comentario: "Expediente de alto puntaje. Productividad máxima para Profesor Titular (tope 540 pts). Verificar que el total reconocido no supere el tope aplicable.",
     estado: "Completada",
     reglasVersion: REGLAS_VERSION,
-    valorPunto: PARAMS.valorPuntoConfigurado,
+    valorPunto: VALORES_PUNTO_INICIALES["2026"],
     creado: "2026-04-12",
     bitacora: [
       bit("Creación de expediente", "Datos básicos", "Nombre: Santiago Alejandro Gómez Restrepo · Sede: Sede Calle 100"),
@@ -2109,7 +2224,7 @@ const demo: Expediente[] = [
 
 // --------------------------- Store ---------------------------
 
-export function nuevoExpediente(): Expediente {
+export function nuevoExpediente(parametros = DEFAULT_PARAMETROS_VALORACION): Expediente {
   return {
     // El id lo asigna el servidor al primer guardado (contador atómico).
     id: "",
@@ -2121,7 +2236,7 @@ export function nuevoExpediente(): Expediente {
     comentario: "",
     estado: "En proceso",
     reglasVersion: REGLAS_VERSION,
-    valorPunto: PARAMS.valorPuntoConfigurado,
+    ...puntoVigente(parametros.valoresPunto),
     creado: new Date().toISOString().slice(0, 10),
     bitacora: [],
     pasosCompletados: [],

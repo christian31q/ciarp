@@ -3,6 +3,16 @@ import { CATEGORIAS, type Categoria } from "./rules";
 export type TipoCondicion =
   | "titulo_pregrado"
   | "titulo_especializacion"
+  | "titulo_posgrado"
+  | "ingreso_art26"
+  | "docencia_auxiliar"
+  | "profesional_certificada"
+  | "investigacion_tc"
+  | "docencia_superior"
+  | "investigacion_tc_mt"
+  | "experiencia_titular"
+  | "docencia_militar_tc"
+  | "docencia_militar"
   | "titulo_maestria"
   | "titulo_doctorado"
   | "exp_docencia_direccion"
@@ -14,6 +24,16 @@ export type TipoCondicion =
 
 export const TIPOS_CONDICION_LABELS: Record<TipoCondicion, string> = {
   titulo_pregrado: "Título de pregrado reconocido",
+  titulo_posgrado: "Posgrado reconocido",
+  ingreso_art26: "Título profesional o grado de oficial (art. 26)",
+  docencia_auxiliar: "Docencia o dirección en educación superior (art. 42)",
+  profesional_certificada: "Experiencia profesional calificada certificada (art. 42)",
+  investigacion_tc: "Investigación a tiempo completo (art. 42)",
+  docencia_superior: "Docencia en educación superior a TC o MT",
+  investigacion_tc_mt: "Investigación a TC o MT",
+  experiencia_titular: "Educación superior y docencia investigadora (art. 45)",
+  docencia_militar_tc: "Categoría militar y años de docencia militar a TC",
+  docencia_militar: "Categoría militar y años acumulados de docencia militar",
   titulo_especializacion: "Título de especialización reconocido",
   titulo_maestria: "Título de maestría o doctorado reconocido",
   titulo_doctorado: "Título de doctorado reconocido",
@@ -45,6 +65,7 @@ export interface ResultadoCriterio {
   criterio: CriterioEscalafonItem;
   cumple: boolean;
   detalle: string;
+  acreditado?: boolean;
 }
 
 export interface ResultadoCategoriaEscalafon {
@@ -68,52 +89,72 @@ export interface DatosEvaluacionEscalafon {
     investigacion: number;
     total: number;
   };
+  periodos?: {
+    docenciaAuxiliar: number;
+    profesional: number;
+    investigacionTC: number;
+    docenciaSuperior: number;
+    investigacion: number;
+    educacionSuperior: number;
+    docenteInvestigador: number;
+    docenciaMilitarTC: number;
+    docenciaMilitar: number;
+  };
   productosVigentesCount: number;
   verificacionesManuales: Record<string, boolean>;
+}
+
+function ingresoArt26(id: string): CriterioEscalafonItem {
+  return {
+    id,
+    descripcion: "Título profesional reconocido o grado habilitante de oficial (art. 26).",
+    tipo: "ingreso_art26",
+    activo: true,
+  };
 }
 
 export const DEFAULT_CRITERIOS_ESCALAFON: ConfigCategoriaEscalafon[] = [
   {
     categoria: "Profesor Auxiliar",
     articulo: "Artículo 42",
-    descripcion: "Requisitos mínimos para ingresar como Profesor Auxiliar.",
+    descripcion: "La experiencia certificada debe ser posterior al título universitario.",
     criterios: [
-      {
-        id: "aux-art26",
-        descripcion:
-          "Cumplir los requisitos del Artículo 26 (poseer título profesional universitario vigente y convalidado).",
-        tipo: "titulo_pregrado",
-        activo: true,
-      },
+      ingresoArt26("aux-art26"),
       {
         id: "aux-docencia",
-        descripcion:
-          "Acreditar 1 año de experiencia certificada de tiempo completo (o 2 años de medio tiempo) en docencia o dirección académico-administrativa en educación superior.",
-        tipo: "exp_docencia_direccion",
+        descripcion: "Docencia o dirección académico-administrativa en educación superior durante 1 año de tiempo completo o 2 de medio tiempo.",
+        tipo: "docencia_auxiliar",
         minimo: 1,
         grupoAlternativo: "experiencia_auxiliar",
         activo: true,
       },
       {
         id: "aux-profesional",
-        descripcion: "Acreditar 2 años de experiencia profesional calificada.",
-        tipo: "exp_profesional",
+        descripcion: "2 años de experiencia profesional calificada.",
+        tipo: "profesional_certificada",
         minimo: 2,
         grupoAlternativo: "experiencia_auxiliar",
         activo: true,
       },
       {
         id: "aux-investigacion",
-        descripcion: "Certificar 1 año de tiempo completo en actividades de investigación.",
-        tipo: "exp_investigacion",
+        descripcion: "1 año de investigación a tiempo completo.",
+        tipo: "investigacion_tc",
         minimo: 1,
         grupoAlternativo: "experiencia_auxiliar",
         activo: true,
       },
       {
         id: "aux-militar",
-        descripcion:
-          "Pertenecer al escalafón de profesor militar de cuarta categoría (Decreto 1495 de 2002: título profesional y 1 año de experiencia docente TC en instituto militar).",
+        descripcion: "Profesor militar de cuarta categoría acreditado.",
+        tipo: "docencia_militar_tc",
+        minimo: 1,
+        grupoAlternativo: "experiencia_auxiliar",
+        activo: true,
+      },
+      {
+        id: "aux-talento-joven",
+        descripcion: "Se concedió la exención de experiencia por talento joven con alta capacidad docente o investigativa (art. 42, parágrafo, numeral 2).",
         tipo: "manual",
         grupoAlternativo: "experiencia_auxiliar",
         activo: true,
@@ -122,41 +163,36 @@ export const DEFAULT_CRITERIOS_ESCALAFON: ConfigCategoriaEscalafon[] = [
   },
   {
     categoria: "Profesor Asistente",
-    articulo: "Decreto 1279",
-    descripcion: "Criterios base para categoría Profesor Asistente (editables en Administración).",
+    articulo: "Artículo 43",
+    descripcion: "Se admite especialización, maestría o doctorado.",
     criterios: [
+      ingresoArt26("asis-pregrado"),
       {
-        id: "asis-pregrado",
-        descripcion: "Poseer título profesional universitario vigente y convalidado.",
-        tipo: "titulo_pregrado",
-        activo: true,
-      },
-      {
-        id: "asis-maestria",
-        descripcion: "Poseer título de Maestría o Doctorado vigente y convalidado.",
-        tipo: "titulo_maestria",
+        id: "asis-posgrado",
+        descripcion: "Título de posgrado reconocido.",
+        tipo: "titulo_posgrado",
         activo: true,
       },
       {
         id: "asis-exp-docencia",
-        descripcion: "Acreditar al menos 2 años equivalentes TC en docencia universitaria o dirección académica.",
-        tipo: "exp_docencia_direccion",
-        minimo: 2,
+        descripcion: "3 años de docencia en educación superior a tiempo completo o medio tiempo.",
+        tipo: "docencia_superior",
+        minimo: 3,
         grupoAlternativo: "experiencia_asistente",
         activo: true,
       },
       {
         id: "asis-exp-inv",
-        descripcion: "Acreditar al menos 2 años equivalentes TC en investigación.",
-        tipo: "exp_investigacion",
-        minimo: 2,
+        descripcion: "3 años de investigación certificada a tiempo completo o medio tiempo.",
+        tipo: "investigacion_tc_mt",
+        minimo: 3,
         grupoAlternativo: "experiencia_asistente",
         activo: true,
       },
       {
-        id: "asis-exp-total",
-        descripcion: "Acreditar al menos 3 años equivalentes TC de experiencia calificada.",
-        tipo: "exp_total",
+        id: "asis-militar",
+        descripcion: "Profesor militar de tercera categoría con especialización en docencia acreditada.",
+        tipo: "docencia_militar_tc",
         minimo: 3,
         grupoAlternativo: "experiencia_asistente",
         activo: true,
@@ -165,85 +201,117 @@ export const DEFAULT_CRITERIOS_ESCALAFON: ConfigCategoriaEscalafon[] = [
   },
   {
     categoria: "Profesor Asociado",
-    articulo: "Decreto 1279",
-    descripcion: "Criterios base para categoría Profesor Asociado (editables en Administración).",
+    articulo: "Artículo 44",
+    descripcion: "Se evalúan por separado los periodos de docencia y de investigación.",
     criterios: [
+      ingresoArt26("asoc-art26"),
       {
         id: "asoc-maestria",
-        descripcion: "Poseer título de Maestría o Doctorado vigente y convalidado.",
+        descripcion: "Título de maestría o doctorado reconocido.",
         tipo: "titulo_maestria",
         activo: true,
       },
       {
         id: "asoc-exp-docencia",
-        descripcion: "Acreditar al menos 4 años equivalentes TC en docencia universitaria o dirección académica.",
-        tipo: "exp_docencia_direccion",
-        minimo: 4,
+        descripcion: "8 años de docencia certificada en educación superior a tiempo completo o medio tiempo.",
+        tipo: "docencia_superior",
+        minimo: 8,
         grupoAlternativo: "experiencia_asociado",
         activo: true,
       },
       {
         id: "asoc-exp-inv",
-        descripcion: "Acreditar al menos 4 años equivalentes TC en investigación.",
-        tipo: "exp_investigacion",
-        minimo: 4,
+        descripcion: "6 años de investigación certificada a tiempo completo o medio tiempo.",
+        tipo: "investigacion_tc_mt",
+        minimo: 6,
         grupoAlternativo: "experiencia_asociado",
         activo: true,
       },
       {
-        id: "asoc-exp-total",
-        descripcion: "Acreditar al menos 5 años equivalentes TC de experiencia calificada.",
-        tipo: "exp_total",
-        minimo: 5,
+        id: "asoc-militar",
+        descripcion: "Profesor militar de segunda categoría acreditado.",
+        tipo: "docencia_militar",
+        minimo: 8,
         grupoAlternativo: "experiencia_asociado",
-        activo: true,
-      },
-      {
-        id: "asoc-prod",
-        descripcion: "Acreditar al menos 1 producto académico vigente registrado.",
-        tipo: "productividad_min",
-        minimo: 1,
         activo: true,
       },
     ],
   },
   {
     categoria: "Profesor Titular",
-    articulo: "Decreto 1279",
-    descripcion: "Criterios base para categoría Profesor Titular (editables en Administración).",
+    articulo: "Artículo 45",
+    descripcion: "Los años como docente investigador forman parte del total en educación superior.",
     criterios: [
+      ingresoArt26("tit-art26"),
       {
         id: "tit-doctorado",
-        descripcion: "Poseer título de Doctorado vigente y convalidado.",
+        descripcion: "Título de doctorado reconocido.",
         tipo: "titulo_doctorado",
         activo: true,
       },
       {
-        id: "tit-exp-total",
-        descripcion: "Acreditar al menos 8 años equivalentes TC de experiencia calificada.",
-        tipo: "exp_total",
-        minimo: 8,
+        id: "tit-exp-superior",
+        descripcion: "10 años en educación superior, incluidos al menos 5 como docente investigador, a tiempo completo o medio tiempo.",
+        tipo: "experiencia_titular",
+        grupoAlternativo: "experiencia_titular",
         activo: true,
       },
       {
-        id: "tit-prod",
-        descripcion: "Acreditar al menos 2 productos académicos vigentes registrados.",
-        tipo: "productividad_min",
-        minimo: 2,
+        id: "tit-militar",
+        descripcion: "Profesor militar de primera categoría acreditado.",
+        tipo: "docencia_militar",
+        minimo: 10,
+        grupoAlternativo: "experiencia_titular",
         activo: true,
       },
     ],
   },
 ];
 
+// Las configuraciones anteriores incluían la duración en la casilla manual.
+// Conservamos las verificaciones del expediente y volvemos a comprobar los años.
+export function actualizarCriterioMilitar(criterio: CriterioEscalafonItem): CriterioEscalafonItem {
+  if (criterio.tipo !== "manual") return criterio;
+  const regla = criteriosMilitares.get(criterio.id);
+  if (!regla) return criterio;
+  return {
+    ...criterio,
+    tipo: regla.tipo,
+    minimo: regla.minimo,
+    descripcion: regla.descripcion,
+  };
+}
+
+const criteriosMilitares = new Map(
+  DEFAULT_CRITERIOS_ESCALAFON.flatMap((cfg) => cfg.criterios)
+    .filter((c) => c.tipo === "docencia_militar_tc" || c.tipo === "docencia_militar")
+    .map((c) => [c.id, c]),
+);
+
 function evaluarCriterio(
   c: CriterioEscalafonItem,
   datos: DatosEvaluacionEscalafon,
-): { cumple: boolean; detalle: string } {
+): Omit<ResultadoCriterio, "criterio"> {
   const niveles = datos.formacionValida.map((f) => f.nivel);
   const req = c.minimo ?? 1;
+  const periodos = datos.periodos;
+  function evaluarAnios(valor: number, unidad = "TC") {
+    return {
+      cumple: valor >= req,
+      detalle: `${Math.floor(valor)} de ${req} ${req === 1 ? "año" : "años"} ${unidad}`,
+    };
+  }
 
   switch (c.tipo) {
+    case "ingreso_art26": {
+      if (niveles.includes("Pregrado")) return { cumple: true, detalle: "Pregrado reconocido" };
+      const oficial = datos.verificacionesManuales["art26-oficial"] === true;
+      return { cumple: oficial, detalle: oficial ? "Grado de oficial acreditado" : "Pendiente de acreditación" };
+    }
+    case "titulo_posgrado": {
+      const ok = niveles.some((nivel) => ["Especialización", "Maestría", "Doctorado"].includes(nivel));
+      return { cumple: ok, detalle: ok ? "Posgrado reconocido" : "Sin posgrado reconocido" };
+    }
     case "titulo_pregrado": {
       const ok = niveles.includes("Pregrado");
       return { cumple: ok, detalle: ok ? "Pregrado reconocido" : "Sin pregrado reconocido" };
@@ -260,34 +328,48 @@ function evaluarCriterio(
       const ok = niveles.includes("Doctorado");
       return { cumple: ok, detalle: ok ? "Doctorado reconocido" : "Sin doctorado" };
     }
-    case "exp_docencia_direccion": {
-      const val = datos.aniosTC.docenciaDireccion;
+    case "docencia_auxiliar":
+      return evaluarAnios(periodos?.docenciaAuxiliar ?? datos.aniosTC.docenciaDireccion);
+    case "profesional_certificada":
+      return periodos ? evaluarAnios(periodos.profesional, "certificados") : evaluarAnios(datos.aniosTC.profesional);
+    case "investigacion_tc":
+      return evaluarAnios(periodos?.investigacionTC ?? datos.aniosTC.investigacion);
+    case "docencia_superior":
+      return evaluarAnios(periodos?.docenciaSuperior ?? 0, "TC o MT");
+    case "investigacion_tc_mt":
+      return evaluarAnios(periodos?.investigacion ?? datos.aniosTC.investigacion, "TC o MT");
+    case "experiencia_titular": {
+      const superior = periodos?.educacionSuperior ?? 0;
+      const investigador = periodos?.docenteInvestigador ?? 0;
       return {
-        cumple: val >= req,
-        detalle: `${val.toFixed(2)} / ${req} año(s) TC`,
+        cumple: superior >= 10 && investigador >= 5,
+        detalle: `${Math.floor(superior)} de 10 años en educación superior · ${Math.floor(investigador)} de 5 como docente investigador`,
       };
     }
-    case "exp_profesional": {
-      const val = datos.aniosTC.profesional;
+    case "docencia_militar_tc":
+    case "docencia_militar": {
+      const acreditado = datos.verificacionesManuales[c.id] === true;
+      const tc = c.tipo === "docencia_militar_tc";
+      const anios = tc ? periodos?.docenciaMilitarTC : periodos?.docenciaMilitar;
+      const tiempo = evaluarAnios(anios ?? 0, tc ? "de docencia militar a TC" : "de docencia militar acumulada");
+      const faltantes: string[] = [];
+      if (!niveles.includes("Pregrado")) faltantes.push("título profesional");
+      if (c.id === "asis-militar" && !niveles.includes("Especialización")) faltantes.push("especialización en docencia");
+      if (c.id === "asoc-militar" && !niveles.includes("Maestría")) faltantes.push("maestría");
       return {
-        cumple: val >= req,
-        detalle: `${val.toFixed(2)} / ${req} año(s) TC`,
+        acreditado,
+        cumple: acreditado && tiempo.cumple && faltantes.length === 0,
+        detalle: faltantes.length ? `${tiempo.detalle} · Falta acreditar ${faltantes.join(" y ")}` : tiempo.detalle,
       };
     }
-    case "exp_investigacion": {
-      const val = datos.aniosTC.investigacion;
-      return {
-        cumple: val >= req,
-        detalle: `${val.toFixed(2)} / ${req} año(s) TC`,
-      };
-    }
-    case "exp_total": {
-      const val = datos.aniosTC.total;
-      return {
-        cumple: val >= req,
-        detalle: `${val.toFixed(2)} / ${req} año(s) TC`,
-      };
-    }
+    case "exp_docencia_direccion":
+      return evaluarAnios(datos.aniosTC.docenciaDireccion);
+    case "exp_profesional":
+      return evaluarAnios(datos.aniosTC.profesional);
+    case "exp_investigacion":
+      return evaluarAnios(datos.aniosTC.investigacion);
+    case "exp_total":
+      return evaluarAnios(datos.aniosTC.total);
     case "productividad_min": {
       const val = datos.productosVigentesCount;
       return {
@@ -296,9 +378,10 @@ function evaluarCriterio(
       };
     }
     case "manual": {
-      const ok = !!datos.verificacionesManuales[c.id];
+      const ok = datos.verificacionesManuales[c.id] === true;
       return {
         cumple: ok,
+        acreditado: ok,
         detalle: ok ? "Acreditado manualmente" : "No marcado",
       };
     }
@@ -317,9 +400,9 @@ export function evaluarEscalafon(
     if (!cfg) continue;
 
     const activos = cfg.criterios.filter((c) => c.activo !== false);
-    const items: ResultadoCriterio[] = activos.map((c) => {
-      const res = evaluarCriterio(c, datos);
-      return { criterio: c, cumple: res.cumple, detalle: res.detalle };
+    const items: ResultadoCriterio[] = activos.map((item) => {
+      const criterio = actualizarCriterioMilitar(item);
+      return { criterio, ...evaluarCriterio(criterio, datos) };
     });
 
     const obligatorios = items.filter((it) => !it.criterio.grupoAlternativo?.trim());

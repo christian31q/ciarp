@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { FileText, GraduationCap, History, Landmark, Pencil, RotateCcw } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
+import { ChevronDown, Download, FileText, GraduationCap, History, Landmark, Pencil, RotateCcw, type LucideIcon } from "lucide-react";
 import { Button, Card, EmptyState, Modal, SearchInput, StatusBadge } from "../components/ui";
 import { enSegundaValoracion, fmtFecha, resumenPuntaje, useStore, type Expediente } from "../lib/store";
 import { etiquetaCategoria } from "../lib/rules";
@@ -10,6 +10,129 @@ import { descargarDocumento } from "../lib/pdf";
 // ---------------------------------------------------------------------------
 
 const POR_PAGINA = 10;
+
+type AccionValoracion = {
+  etiqueta: string;
+  descripcion?: string;
+  icono: LucideIcon;
+  ejecutar: () => void;
+};
+
+function MenuAcciones({
+  etiqueta,
+  nombreAccesible,
+  principal = false,
+  acciones,
+}: {
+  etiqueta: string;
+  nombreAccesible: string;
+  principal?: boolean;
+  acciones: AccionValoracion[];
+}) {
+  const id = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const [abierto, setAbierto] = useState(false);
+
+  useEffect(() => {
+    if (!abierto) return;
+    const menu = panel.current;
+    const cerrar = () => {
+      if (menu?.matches(":popover-open")) menu.hidePopover();
+    };
+    const alDesplazar = (event: Event) => {
+      if (!(event.target instanceof Node) || !menu?.contains(event.target)) cerrar();
+    };
+    window.addEventListener("resize", cerrar);
+    window.addEventListener("scroll", alDesplazar, true);
+    return () => {
+      window.removeEventListener("resize", cerrar);
+      window.removeEventListener("scroll", alDesplazar, true);
+    };
+  }, [abierto]);
+
+  // El popover nativo queda por encima del contenedor desplazable de la tabla.
+  function posicionar(event: MouseEvent<HTMLButtonElement>) {
+    if (!panel.current) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ancho = Math.min(256, window.innerWidth - 16);
+    const espacioAbajo = window.innerHeight - rect.bottom - 12;
+    const espacioArriba = rect.top - 12;
+    const debajo = espacioAbajo >= 220 || espacioAbajo >= espacioArriba;
+    Object.assign(panel.current.style, {
+      width: `${ancho}px`,
+      left: `${Math.max(8, Math.min(rect.right - ancho, window.innerWidth - ancho - 8))}px`,
+      top: debajo ? `${rect.bottom + 4}px` : "auto",
+      bottom: debajo ? "auto" : `${window.innerHeight - rect.top + 4}px`,
+      maxHeight: `${Math.max(0, debajo ? espacioAbajo : espacioArriba)}px`,
+    });
+  }
+
+  return (
+    <div
+      className="contents"
+      onBlur={(event) => {
+        if (
+          event.relatedTarget &&
+          !event.currentTarget.contains(event.relatedTarget) &&
+          panel.current?.matches(":popover-open")
+        ) {
+          panel.current.hidePopover();
+        }
+      }}
+    >
+      <Button
+        type="button"
+        variant={principal ? "secondary" : "outline"}
+        size="sm"
+        className="h-9 whitespace-nowrap"
+        aria-label={nombreAccesible}
+        aria-expanded={abierto}
+        aria-controls={id}
+        popoverTarget={id}
+        onClick={posicionar}
+      >
+        {principal && <Download aria-hidden="true" className="size-3.5 shrink-0" />}
+        {etiqueta} <ChevronDown aria-hidden="true" className={`size-3.5 shrink-0 ${abierto ? "rotate-180" : ""}`} />
+      </Button>
+      <div
+        ref={panel}
+        id={id}
+        popover="auto"
+        role="group"
+        aria-label={nombreAccesible}
+        onToggle={(event) => {
+          const mostrar = event.newState === "open";
+          setAbierto(mostrar);
+          if (mostrar) event.currentTarget.querySelector("button")?.focus({ preventScroll: true });
+        }}
+        className="fixed inset-auto m-0 overflow-y-auto rounded-[10px] border border-border-soft bg-surface p-1 text-left shadow-[var(--shadow-pop)]"
+      >
+        {acciones.map(({ etiqueta, descripcion, icono: Icono, ejecutar }) => (
+          <button
+            key={etiqueta}
+            type="button"
+            className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-[13px] font-semibold text-navy hover:bg-bg focus-visible:bg-bg"
+            onClick={() => {
+              panel.current?.hidePopover();
+              ejecutar();
+            }}
+          >
+            <Icono aria-hidden="true" className="size-4 shrink-0" />
+            <span>
+              {etiqueta}
+              {descripcion && <span className="block text-[11px] font-normal leading-4 text-text-secondary">{descripcion}</span>}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function etiquetaInicioValoracion(exp: Expediente | null) {
+  const numero = (exp?.numeroValoracion ?? 1) + 1;
+  return numero === 2 ? "Iniciar segunda valoración" : `Iniciar valoración ${numero}`;
+}
 
 export function Exportar({
   onDevolverEdicion,
@@ -26,6 +149,7 @@ export function Exportar({
   const [pendingDevolver, setPendingDevolver] = useState<Expediente | null>(null);
   const [pendingSegunda, setPendingSegunda] = useState<Expediente | null>(null);
   const [verHistorial, setVerHistorial] = useState<Expediente | null>(null);
+  const cierreAnterior = pendingSegunda?.historial?.find((h) => h.numero === (pendingSegunda.numeroValoracion ?? 1));
 
   const completados = useMemo(
     () =>
@@ -55,7 +179,7 @@ export function Exportar({
           <div>
             <h2 className="text-[16px] font-semibold text-navy">Valoraciones para ingreso docente completadas</h2>
             <p className="mt-0.5 text-[13px] text-text-secondary">
-              Descarga el expediente para Talento Humano o la valoración para el profesor, edita el expediente o inicia una segunda valoración conservando el histórico.
+              Descarga los PDF para Talento Humano y el profesor, consulta el historial y gestiona las valoraciones de cada expediente.
             </p>
           </div>
         </div>
@@ -87,7 +211,7 @@ export function Exportar({
                   <th className="px-3.5 py-2.5">Fecha creación</th>
                   <th className="px-3.5 py-2.5">Estado</th>
                   <th className="px-3.5 py-2.5 text-right">Puntaje</th>
-                  <th className="px-3.5 py-2.5 text-right">Acción</th>
+                  <th className="px-3.5 py-2.5 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody>
@@ -99,6 +223,24 @@ export function Exportar({
                   const res = cerrado
                     ? { ...calculado, total: cerrado.total, categoria: cerrado.puntosCategoria, categoriaCalculada: cerrado.categoria as "" | "Profesor Auxiliar" | "Profesor Asistente" | "Profesor Asociado" | "Profesor Titular", formacion: cerrado.formacion, experiencia: { ...calculado.experiencia, valor: cerrado.experiencia }, productividad: { ...calculado.productividad, valor: cerrado.productividad } }
                     : calculado;
+                  const accionesSecundarias: AccionValoracion[] = [];
+                  if (onContinuar) accionesSecundarias.push({
+                    etiqueta: "Editar valoración",
+                    icono: Pencil,
+                    ejecutar: () => onContinuar(e.id),
+                  });
+                  if (onDevolverEdicion) accionesSecundarias.push({
+                    etiqueta: "Editar expediente",
+                    descripcion: "Corregir la valoración actual",
+                    icono: RotateCcw,
+                    ejecutar: () => setPendingDevolver(e),
+                  });
+                  if (onSegundaValoracion) accionesSecundarias.push({
+                    etiqueta: etiquetaInicioValoracion(e),
+                    descripcion: "Conservar el resultado anterior",
+                    icono: History,
+                    ejecutar: () => setPendingSegunda(e),
+                  });
                   return (
                     <tr key={e.id} className="border-b border-border-soft last:border-0 hover:bg-bg/50">
                       <td className="px-3.5 py-2.5 font-medium text-text-primary">{e.docente.nombre || "—"}</td>
@@ -121,47 +263,41 @@ export function Exportar({
                         <span className="block text-[11px] text-text-secondary">{etiquetaCategoria(res.categoriaCalculada)}</span>
                       </td>
                       <td className="px-3.5 py-2.5">
-                        <div className="flex flex-col items-end gap-1">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="whitespace-nowrap"
-                              title="Descargar expediente para Talento Humano"
-                              onClick={() => descargarDocumento(e, "th", criteriosEscalafon, parametrosValoracion)}
-                            >
-                              <Landmark className="size-3.5 shrink-0" /> PDF Talento Humano
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="whitespace-nowrap"
-                              title="Descargar valoración para el profesor"
-                              onClick={() => descargarDocumento(e, "profesor", criteriosEscalafon, parametrosValoracion)}
-                            >
-                              <GraduationCap className="size-3.5 shrink-0" /> PDF Profesor
-                            </Button>
-                          </div>
-                          <div className="flex flex-wrap items-center justify-end gap-x-1 gap-y-0.5">
-                            <Button variant="tertiary" size="sm" className="min-h-[26px] px-2 py-0.5 text-[11.5px] whitespace-nowrap" onClick={() => setVerHistorial(e)}>
-                              <History className="size-3.5" /> Historial
-                            </Button>
-                            {onContinuar && (
-                              <Button variant="tertiary" size="sm" className="min-h-[26px] px-2 py-0.5 text-[11.5px] whitespace-nowrap" onClick={() => onContinuar(e.id)}>
-                                <Pencil className="size-3.5" /> Editar valoración
-                              </Button>
-                            )}
-                            {onDevolverEdicion && (
-                              <Button variant="tertiary" size="sm" className="min-h-[26px] px-2 py-0.5 text-[11.5px] whitespace-nowrap" onClick={() => setPendingDevolver(e)}>
-                                <RotateCcw className="size-3.5" /> Editar expediente
-                              </Button>
-                            )}
-                            {onSegundaValoracion && (
-                              <Button variant="tertiary" size="sm" className="min-h-[26px] px-2 py-0.5 text-[11.5px] whitespace-nowrap" onClick={() => setPendingSegunda(e)}>
-                                <History className="size-3.5" /> Segunda valoración
-                              </Button>
-                            )}
-                          </div>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <MenuAcciones
+                            etiqueta="PDF"
+                            nombreAccesible={`Descargar PDF de ${e.id}`}
+                            principal
+                            acciones={[
+                              {
+                                etiqueta: "PDF Talento Humano",
+                                icono: Landmark,
+                                ejecutar: () => descargarDocumento(e, "th", criteriosEscalafon, parametrosValoracion),
+                              },
+                              {
+                                etiqueta: "PDF Profesor",
+                                icono: GraduationCap,
+                                ejecutar: () => descargarDocumento(e, "profesor", criteriosEscalafon, parametrosValoracion),
+                              },
+                            ]}
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-9 whitespace-nowrap"
+                            aria-label={`Historial de ${e.id}`}
+                            onClick={() => setVerHistorial(e)}
+                          >
+                            <History aria-hidden="true" className="size-3.5 shrink-0" /> Historial
+                          </Button>
+                          {accionesSecundarias.length > 0 && (
+                            <MenuAcciones
+                              etiqueta="Más"
+                              nombreAccesible={`Más acciones de ${e.id}`}
+                              acciones={accionesSecundarias}
+                            />
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -179,7 +315,7 @@ export function Exportar({
         title="Editar expediente"
       >
         <p className="text-[14px] text-text-primary">
-          El expediente de <strong>{pendingDevolver?.docente.nombre}</strong> volverá al estado <em>En proceso</em> para corregir la valoración actual. Para evaluar certificados nuevos o corregidos conservando el resultado anterior, usa «Segunda valoración».
+          El expediente de <strong>{pendingDevolver?.docente.nombre}</strong> volverá al estado <em>En proceso</em> para corregir la valoración actual. Para evaluar certificados nuevos o corregidos conservando el resultado anterior, usa «{etiquetaInicioValoracion(pendingDevolver)}».
         </p>
         <p className="mt-2 text-[13px] text-text-secondary">
           El expediente dejará de aparecer en esta sección hasta que se finalice nuevamente.
@@ -198,13 +334,16 @@ export function Exportar({
         </div>
       </Modal>
 
-      <Modal open={!!pendingSegunda} onClose={() => setPendingSegunda(null)} title="Iniciar segunda valoración">
+      <Modal open={!!pendingSegunda} onClose={() => setPendingSegunda(null)} title={etiquetaInicioValoracion(pendingSegunda)}>
         <div className="flex flex-col gap-2 text-[14px] text-text-primary">
           <p>
-            Se guardará en el histórico el resultado actual de <strong>{pendingSegunda?.docente.nombre}</strong> ({pendingSegunda ? (((pendingSegunda.historial ?? []).find((h) => h.numero === (pendingSegunda.numeroValoracion ?? 1))?.total) ?? resumenPuntaje(pendingSegunda, criteriosEscalafon, parametrosValoracion).total).toFixed(2) : ""} pts) y se abrirá la valoración {(pendingSegunda?.numeroValoracion ?? 1) + 1}.
+            Se abrirá la valoración {(pendingSegunda?.numeroValoracion ?? 1) + 1} de <strong>{pendingSegunda?.docente.nombre}</strong> con los datos de la anterior.
+            {cierreAnterior && !cierreAnterior.camposAusentes?.includes("total") && (
+              <> El puntaje anterior de <strong>{cierreAnterior.total.toFixed(2)} pts</strong> quedará en el histórico.</>
+            )}
           </p>
           <p className="text-[13px] text-text-secondary">
-            Los registros del primer envío no se sobrescriben: podrás añadir certificados nuevos, reemplazarlos por certificados corregidos o marcarlos como «No tenido en cuenta».
+            Podrás actualizar la formación, la experiencia y la productividad, añadir registros y comparar los puntajes.
           </p>
         </div>
         <div className="mt-5 flex justify-end gap-3">
@@ -216,7 +355,7 @@ export function Exportar({
               setPendingSegunda(null);
             }}
           >
-            <History className="size-4" /> Iniciar segunda valoración
+            <History className="size-4" /> {etiquetaInicioValoracion(pendingSegunda)}
           </Button>
         </div>
       </Modal>
@@ -237,7 +376,7 @@ export function Exportar({
                       <div>
                         <p className="text-[13px] font-semibold text-text-primary">Valoración {h.numero}</p>
                         <p className="text-[12px] text-text-secondary">
-                          {h.categoria} · {h.total.toFixed(2)} pts · Corte {h.fechaCorte ? fmtFecha(h.fechaCorte) : "no registrado"}
+                          {h.baseRecalculada && "Base recalculada · "}{h.categoria} · {h.total.toFixed(2)} pts · Corte {h.fechaCorte ? fmtFecha(h.fechaCorte) : "no registrado"}
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-2">

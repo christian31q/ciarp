@@ -1,19 +1,16 @@
 import { getMongoDb } from "@/lib/mongodb";
 import { getCurrentUser } from "@/lib/server-auth";
+import { coleccionParametros, valoresValidos } from "@/lib/valor-punto";
 import {
   DEFAULT_PARAMETROS_VALORACION,
   type ParametrosValoracion,
 } from "@/src/lib/rules";
 
-const COLLECTION = "parametros_valoracion";
 const DOC_ID = "default";
 
-type StoredParametros = ParametrosValoracion & {
-  actualizado: string;
-  actualizadoPor: string;
-};
+type ParametrosCompatibles = Omit<ParametrosValoracion, "valoresPunto"> & { valoresPunto?: Record<string, number> };
 
-function valid(value: unknown): value is ParametrosValoracion {
+function valid(value: unknown): value is ParametrosCompatibles {
   if (!value || typeof value !== "object") return false;
   const v = value as Record<string, unknown>;
   const keys = [
@@ -35,13 +32,17 @@ export async function GET(request: Request) {
     const user = await getCurrentUser(request);
     if (!user) return Response.json({ error: "No autenticado" }, { status: 401 });
     const db = await getMongoDb();
-    const doc = await db.collection<StoredParametros>(COLLECTION).findOne({ _id: DOC_ID } as never);
+    const doc = await coleccionParametros(db).findOne(
+      { _id: DOC_ID },
+      { projection: { _id: 0, actualizado: 0, actualizadoPor: 0 } },
+    );
     if (!doc || !valid(doc)) {
       return Response.json({ parametros: DEFAULT_PARAMETROS_VALORACION, personalizado: false });
     }
-    const { actualizado, actualizadoPor, ...parametros } = doc;
-    void actualizado;
-    void actualizadoPor;
+    const parametros = {
+      ...doc,
+      valoresPunto: { ...DEFAULT_PARAMETROS_VALORACION.valoresPunto, ...doc.valoresPunto },
+    };
     return Response.json({ parametros, personalizado: true });
   } catch (error) {
     console.error("[parametros-valoracion] Read failed", { error: error instanceof Error ? error.name : "UnknownError" });
@@ -61,12 +62,31 @@ export async function PUT(request: Request) {
       return Response.json({ error: "Parámetros de valoración inválidos." }, { status: 400 });
     }
     const incoming = body.parametros;
+    if (incoming.valoresPunto !== undefined && !valoresValidos(incoming.valoresPunto)) {
+      return Response.json({ error: "Indica un año de cuatro cifras y un valor positivo en pesos enteros." }, { status: 400 });
+    }
+    const collection = coleccionParametros(await getMongoDb());
+    const actual = await collection.findOne({ _id: DOC_ID });
+    const conflicto = () => Response.json({ error: "Los parámetros cambiaron. Recarga la página antes de guardar." }, { status: 409 });
+    if (actual && actual.version !== incoming.version) return conflicto();
     const parametros: ParametrosValoracion = {
-      ...incoming,
+      vigencia: incoming.vigencia,
+      tituloPregrado: incoming.tituloPregrado,
+      maxPosgrados: incoming.maxPosgrados,
+      categoriaAuxiliar: incoming.categoriaAuxiliar,
+      categoriaAsistente: incoming.categoriaAsistente,
+      categoriaAsociado: incoming.categoriaAsociado,
+      categoriaTitular: incoming.categoriaTitular,
+      topeProductividadTitular: incoming.topeProductividadTitular,
+      valoresPunto: {
+        ...DEFAULT_PARAMETROS_VALORACION.valoresPunto,
+        ...actual?.valoresPunto,
+        ...incoming.valoresPunto,
+      },
       version: `parametros-v${Date.now()}`,
     };
-    await (await getMongoDb()).collection(COLLECTION).updateOne(
-      { _id: DOC_ID } as never,
+    const resultado = await collection.updateOne(
+      { _id: DOC_ID, version: actual?.version ?? { $exists: false } },
       {
         $set: {
           ...parametros,
@@ -74,8 +94,9 @@ export async function PUT(request: Request) {
           actualizadoPor: user.name,
         },
       },
-      { upsert: true },
+      { upsert: !actual },
     );
+    if (!resultado.matchedCount && !resultado.upsertedCount) return conflicto();
     return Response.json({ parametros, personalizado: true });
   } catch (error) {
     console.error("[parametros-valoracion] Update failed", { error: error instanceof Error ? error.name : "UnknownError" });

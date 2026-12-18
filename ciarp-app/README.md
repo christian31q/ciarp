@@ -130,3 +130,29 @@ Better Auth real para ambos roles.
 
 La valoración, sus reglas, bitácora y exportación a PDF se ejecutan en el
 navegador dentro de la aplicación unificada.
+
+## Catálogo de adscripción académica UMNG
+
+El catálogo local y tipado está en `src/lib/catalogo-academico.ts`; el
+formulario no depende de la disponibilidad del portal institucional. Registra
+identificadores estables, nombre oficial, nivel, facultad/campus, sedes CIARP,
+modalidad publicada y URL de respaldo. La versión y fecha de consulta son
+`2026-12-17`.
+
+Fuentes oficiales consultadas:
+
+- [Facultades](https://umng.edu.co/facultades/)
+- [Oferta completa](https://umng.edu.co/programas/)
+- [Pregrados](https://umng.edu.co/programas/?_filtro_nivel_academico=pregrado)
+- [Posgrados](https://umng.edu.co/programas/?_filtro_nivel_academico=posgrado)
+
+El control de cobertura del portal es 31 pregrados (5 tecnológicos y 26
+profesionales) y 66 posgrados (47 especializaciones, 15 maestrías y 4
+doctorados). Se conserva la ficha paraguas «Especializaciones Médicas» porque
+el portal la clasifica como especialización; también se registran sus fichas
+individuales médico-quirúrgicas y oncológicas. Las fichas de maestrías en
+Derecho Administrativo y Derecho Procesal Penal indican Calle 94A, mientras
+que el filtro de oferta las clasifica en Calle 100; el Doctorado en Bioética
+indica Calle 100 en su ficha y Campus Nueva Granada también en el filtro. Estas
+relaciones conservan la clasificación del filtro y la nota de discrepancia en
+el catálogo.

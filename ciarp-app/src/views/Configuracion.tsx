@@ -15,6 +15,8 @@ import { useStore } from "../lib/store";
 import { cambiarContrasena } from "../lib/auth";
 import {
   CATEGORIAS,
+  COP,
+  vigenciaActual,
   type Categoria,
 } from "../lib/rules";
 import {
@@ -47,7 +49,12 @@ export function Configuracion({ tabInicial = "Perfil" }: { tabInicial?: string }
         <div className="p-5 md:p-6">
           {tab === "Perfil" && <Perfil usuario={usuario} />}
           {tab === "Seguridad" && <Seguridad />}
-          {tab === "Parámetros de valoración" && <Parametros />}
+          {tab === "Parámetros de valoración" && (
+            <div className="flex flex-col gap-6">
+              <ValorPunto />
+              <Parametros />
+            </div>
+          )}
           {tab === "Criterios de escalafón" && esAdmin && (
             <CriteriosEscalafonAdmin
               key={JSON.stringify(criteriosEscalafon)}
@@ -173,10 +180,97 @@ function Seguridad() {
   );
 }
 
+function ValorPunto() {
+  const { usuario, parametrosValoracion, guardarParametrosValoracion } = useStore();
+  const esAdmin = usuario.rol === "Administrador";
+  const actual = vigenciaActual();
+  const valores = parametrosValoracion.valoresPunto;
+  const [anio, setAnio] = useState(actual);
+  const [edicion, setEdicion] = useState<string | null>(null);
+  const [guardando, setGuardando] = useState(false);
+  const [mensaje, setMensaje] = useState("");
+  const [error, setError] = useState("");
+  const valor = edicion ?? String(valores[anio] ?? "");
+
+  const cambiarAnio = (nuevo: string) => {
+    setAnio(nuevo);
+    setEdicion(null);
+    setMensaje("");
+    setError("");
+  };
+  const guardar = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!esAdmin || guardando) return;
+    setGuardando(true);
+    setMensaje("");
+    setError("");
+    try {
+      await guardarParametrosValoracion({
+        ...parametrosValoracion,
+        valoresPunto: { ...valores, [anio]: Number(valor) },
+      });
+      setEdicion(null);
+      setMensaje(`Valor del punto para ${anio} guardado en ${COP(Number(valor))}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No fue posible guardar el valor del punto.");
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  return (
+    <section className="flex flex-col gap-3 rounded-lg border border-border-soft p-4" aria-labelledby="titulo-punto">
+      <h3 id="titulo-punto" className="text-[16px] font-semibold text-navy">Valor del punto salarial</h3>
+      <p className="text-[13px] text-text-secondary">
+        Las valoraciones en curso usan el valor de {actual}. Cada cierre conserva el valor aplicado en su momento.
+      </p>
+      {!valores[actual] && <InlineAlert tone="warning">Falta configurar el valor de {actual} para calcular el estimativo salarial.</InlineAlert>}
+      <div className="flex flex-wrap gap-2">
+        {Object.keys(valores).sort().reverse().map((year) => {
+          const texto = <>{year} · <strong>{COP(valores[year])}</strong>{year === actual && " · Vigente"}</>;
+          return esAdmin ? (
+            <Button key={year} type="button" size="sm" variant={year === anio ? "secondary" : "outline"}
+              disabled={guardando} aria-pressed={year === anio} onClick={() => cambiarAnio(year)}>
+              {texto}
+            </Button>
+          ) : <span key={year} className="rounded-md bg-bg px-3 py-2 text-sm text-navy">{texto}</span>;
+        })}
+      </div>
+      {esAdmin && (
+        <form onSubmit={guardar} className="flex flex-wrap items-end gap-3">
+          <div className="w-32">
+            <Field label="Vigencia">
+              <Input type="number" min={1000} max={9999} required value={anio} disabled={guardando}
+                onChange={(e) => cambiarAnio(e.target.value)} />
+            </Field>
+          </div>
+          <Field label="Valor del punto (COP)">
+            <Input type="text" inputMode="numeric" pattern="[1-9][0-9]*" title="Pesos enteros mayores que cero"
+              required value={valor} disabled={guardando} placeholder="Pesos colombianos"
+              onChange={(e) => {
+                const texto = e.target.value.trim();
+                setEdicion(/^\d{1,3}(\.\d{3})+$/.test(texto) ? texto.replaceAll(".", "") : texto);
+                setMensaje("");
+                setError("");
+              }} />
+          </Field>
+          <Button type="submit" variant="secondary" loading={guardando} disabled={Number(valor) === valores[anio]}>
+            <Save className="size-4" /> Guardar valor del punto
+          </Button>
+        </form>
+      )}
+      {esAdmin && <p className="text-xs text-text-secondary">Para registrar otra vigencia, escribe el año y su valor en pesos enteros.</p>}
+      {mensaje && <InlineAlert tone="success">{mensaje}</InlineAlert>}
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+    </section>
+  );
+}
+
 function Parametros() {
   const { usuario, parametrosValoracion, guardarParametrosValoracion } = useStore();
   const esAdmin = usuario.rol === "Administrador";
-  const [valores, setValores] = useState({ ...parametrosValoracion });
+  const [cambios, setCambios] = useState<Record<string, number>>({});
+  const valores = { ...parametrosValoracion, ...cambios };
   const [guardando, setGuardando] = useState(false);
   const [ok, setOk] = useState(false);
   const [error, setError] = useState("");
@@ -198,8 +292,8 @@ function Parametros() {
     setError("");
     setOk(false);
     try {
-      const saved = await guardarParametrosValoracion(valores);
-      setValores(saved);
+      await guardarParametrosValoracion(valores);
+      setCambios({});
       setOk(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No fue posible guardar los parámetros.");
@@ -240,7 +334,7 @@ function Parametros() {
                       min={0}
                       step="0.01"
                       value={f.v}
-                      onChange={(event) => setValores((prev) => ({
+                      onChange={(event) => setCambios((prev) => ({
                         ...prev,
                         [f.key]: Number(event.target.value),
                       }))}
@@ -266,6 +360,13 @@ function Parametros() {
 }
 
 const TIPOS_NUMERICOS = new Set<TipoCondicion>([
+  "docencia_auxiliar",
+  "profesional_certificada",
+  "investigacion_tc",
+  "docencia_superior",
+  "investigacion_tc_mt",
+  "docencia_militar_tc",
+  "docencia_militar",
   "exp_docencia_direccion",
   "exp_profesional",
   "exp_investigacion",

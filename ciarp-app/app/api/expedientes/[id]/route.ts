@@ -1,5 +1,7 @@
 import { getExpedientesCollectionName, getMongoDb } from "@/lib/mongodb";
 import { getCurrentUser } from "@/lib/server-auth";
+import { aplicarPuntoVigente } from "@/lib/valor-punto";
+import { conservarCierre } from "@/src/lib/datos-cierre";
 import {
   auditoriaAdministrativa,
   esReintentoDeCierre,
@@ -52,6 +54,36 @@ export async function PUT(request: Request, { params }: Params) {
       return Response.json({ error: "El expediente cambió en otra pestaña.", expediente: stripStoredFields(result.doc) }, { status: 409 });
     }
 
+    const db = await getMongoDb();
+    const anterior = result.doc.numeroValoracion ?? 1;
+    const numero = body.numeroValoracion ?? 1;
+    const nueva = numero === anterior + 1 && result.doc.estado === "Completada" && body.estado === "En proceso";
+    if (numero !== anterior && !nueva) {
+      return Response.json({ error: "Secuencia de valoraciones inválida." }, { status: 400 });
+    }
+    // Una edición de la valoración actual nunca sustituye los cierres previos.
+    if (numero > 1) {
+      const previos = (result.doc.historial ?? [])
+        .filter((h) => h.numero < numero)
+        .map((h) => nueva && h.numero === anterior ? conservarCierre(result.doc, h) : h);
+      if (nueva && !previos.some((h) => h.numero === anterior)) {
+        const base = body.historial?.find((h) => h.numero === anterior);
+        if (base) previos.push(base);
+      }
+      body.historial = [...previos, ...(body.historial ?? []).filter((h) => h.numero === numero)];
+    }
+    if (nueva) {
+      delete body.cierreId;
+      delete body.fechaCierre;
+      delete body.fechaCorte;
+    }
+    if (result.doc.estado === "Completada" && body.estado === "Completada" && body.cierreId === result.doc.cierreId) {
+      body.valorPunto = result.doc.valorPunto;
+      body.vigenciaPunto = result.doc.vigenciaPunto;
+    } else {
+      await aplicarPuntoVigente(db, body);
+    }
+
     // Cuando quien escribe no es el dueño (Administrador corrigiendo el
     // expediente de un Digitador), la bitácora la firma el servidor: se descarta
     // la enviada por el cliente y se agrega una entrada con la identidad de la
@@ -73,11 +105,11 @@ export async function PUT(request: Request, { params }: Params) {
       version: result.doc.version + 1,
       actualizado: new Date().toISOString(),
     };
-    const updated = await (await getMongoDb())
+    const updated = await db
       .collection<StoredExpediente>(result.collectionName)
       .updateOne(
         { id, propietarioId: result.doc.propietarioId, version: result.doc.version },
-        { $set: next },
+        { $set: next, ...(nueva ? { $unset: { cierreId: "", fechaCierre: "", fechaCorte: "" } } : {}) },
       );
     if (updated.modifiedCount !== 1) {
       return Response.json({ error: "El expediente cambió en otra pestaña." }, { status: 409 });

@@ -7,14 +7,17 @@
 
 export const REGLAS_VERSION = "v2026.1";
 
-// Valor del punto: parámetro institucional configurable (demostración).
-// No corresponde a un valor monetario oficial vigente.
-export const PARAMS = {
-  version: REGLAS_VERSION,
-  vigencia: "2026",
-  valorPuntoConfigurado: 20873, // COP — variable de demostración, NO oficial
-  valorPuntoDefinido: true,
-};
+// Decreto 318 de 2026, art. 2. Cada vigencia se registra de forma independiente.
+export const VALORES_PUNTO_INICIALES: Record<string, number> = { "2026": 23924 };
+
+export function vigenciaActual(fecha = new Date()): string {
+  return new Intl.DateTimeFormat("es-CO", { year: "numeric", timeZone: "America/Bogota" }).format(fecha);
+}
+
+export function puntoVigente(valores: Record<string, number>, vigencia = vigenciaActual()) {
+  // El expediente exige un número. Cero indica que no hay estimativo para ese año.
+  return { vigenciaPunto: vigencia, valorPunto: valores[vigencia] ?? 0 };
+}
 
 export type Categoria =
   | "Profesor Auxiliar"
@@ -25,6 +28,7 @@ export type Categoria =
 export interface ParametrosValoracion {
   version: string;
   vigencia: string;
+  valoresPunto: Record<string, number>;
   tituloPregrado: number;
   maxPosgrados: number;
   categoriaAuxiliar: number;
@@ -37,6 +41,7 @@ export interface ParametrosValoracion {
 export const DEFAULT_PARAMETROS_VALORACION: ParametrosValoracion = {
   version: "parametros-v2026.1",
   vigencia: "2026",
+  valoresPunto: VALORES_PUNTO_INICIALES,
   tituloPregrado: 178,
   maxPosgrados: 140,
   categoriaAuxiliar: 37,
@@ -449,6 +454,26 @@ export interface PeriodoSimultaneo {
 }
 
 const isoDeMs = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+// Para el escalafón, dos certificados del mismo periodo acreditan un solo lapso.
+// Unir también periodos contiguos evita redondeos en los cambios de contrato.
+export function aniosCertificados(periodos: { inicio: string; fin: string }[]): number {
+  const ordenados = periodos
+    .filter(({ inicio, fin }) => diasPeriodo(inicio, fin) > 0)
+    .sort((a, b) => a.inicio.localeCompare(b.inicio));
+  let actual = ordenados[0];
+  if (!actual) return 0;
+  let anios = 0;
+  for (const siguiente of ordenados.slice(1)) {
+    if (diaUTC(siguiente.inicio) <= diaUTC(actual.fin) + MS_DIA) {
+      if (siguiente.fin > actual.fin) actual = { ...actual, fin: siguiente.fin };
+    } else {
+      anios += duracionCalendario(actual.inicio, actual.fin).decimal;
+      actual = siguiente;
+    }
+  }
+  return anios + duracionCalendario(actual.inicio, actual.fin).decimal;
+}
 
 function duracionDesdeDias(dias: number, aniosDecimal: number): Duracion {
   if (dias <= 0) return { anios: 0, meses: 0, dias: 0, totalDias: 0, decimal: 0 };
