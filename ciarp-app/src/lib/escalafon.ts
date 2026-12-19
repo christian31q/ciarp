@@ -73,6 +73,7 @@ export interface ResultadoCategoriaEscalafon {
   articulo: string;
   descripcion: string;
   cumple: boolean;
+  homologadaUniversidadOficial?: boolean;
   items: ResultadoCriterio[];
 }
 
@@ -82,7 +83,8 @@ export interface ResultadoEscalafon {
 }
 
 export interface DatosEvaluacionEscalafon {
-  formacionValida: { nivel: string; titulo?: string }[];
+  formacionValida: { nivel: string; titulo?: string; esEspecializacionClinica?: boolean }[];
+  categoriaUniversidadOficial?: Categoria | "";
   aniosTC: {
     docenciaDireccion: number;
     profesional: number;
@@ -323,8 +325,18 @@ function evaluarCriterio(
       return { cumple: ok, detalle: ok ? "Especialización reconocida" : "Sin especialización" };
     }
     case "titulo_maestria": {
-      const ok = niveles.includes("Maestría") || niveles.includes("Doctorado");
-      return { cumple: ok, detalle: ok ? "Maestría o Doctorado reconocido" : "Sin maestría/doctorado" };
+      const ok =
+        niveles.includes("Maestría") ||
+        niveles.includes("Doctorado") ||
+        datos.formacionValida.some(
+          (f) => f.nivel === "Especialización" && f.esEspecializacionClinica === true,
+        );
+      return {
+        cumple: ok,
+        detalle: ok
+          ? "Maestría, Doctorado o Especialización clínica reconocida"
+          : "Sin maestría, doctorado ni especialización clínica",
+      };
     }
     case "titulo_doctorado": {
       const ok = niveles.includes("Doctorado");
@@ -433,13 +445,17 @@ export function evaluarEscalafon(
 
     const cumpleOblig = obligatorios.every((it) => it.cumple);
     const cumpleGrupos = Array.from(grupos.values()).every((arr) => arr.some((it) => it.cumple));
-    const cumple = activos.length > 0 && cumpleOblig && cumpleGrupos;
+    const homologada = Boolean(
+      datos.categoriaUniversidadOficial && datos.categoriaUniversidadOficial === cat,
+    );
+    const cumple = (activos.length > 0 && cumpleOblig && cumpleGrupos) || homologada;
 
     categorias.push({
       categoria: cat,
       articulo: cfg.articulo,
       descripcion: cfg.descripcion,
       cumple,
+      homologadaUniversidadOficial: homologada,
       items,
     });
   }

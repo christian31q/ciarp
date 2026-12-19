@@ -324,4 +324,38 @@ describe("Escalafón de ingreso · Acuerdo 04 de 2004 de la UMNG", () => {
     expect(itemTit?.cumple).toBe(false);
     expect(itemTit?.detalle).toContain("doctorado");
   });
+
+  it("equipara especialización clínica a nivel 2 para Profesor Asociado y reconoce homologación de universidad oficial", () => {
+    const espClinica: Formacion = {
+      ...posgrado,
+      titulo: "Especialización en Cardiología",
+      esEspecializacionClinica: true,
+    };
+    const ochoAniosDoc = periodo("2010-01-01", "2017-12-31");
+    expect(evaluar([pregrado, espClinica], [ochoAniosDoc]).categoriaCalculada).toBe("Profesor Asociado");
+    expect(evaluar([pregrado, posgrado], [ochoAniosDoc]).categoriaCalculada).toBe("Profesor Asistente");
+
+    const homologado = resumenPuntaje({
+      ...nuevoExpediente(),
+      formacion: [pregrado],
+      categoriaUniversidadOficial: "Profesor Asociado",
+    });
+    expect(homologado.categoriaCalculada).toBe("Profesor Asociado");
+    expect(homologado.categoria).toBe(74);
+    expect(
+      homologado.escalafon.categorias.find((c) => c.categoria === "Profesor Asociado")
+        ?.homologadaUniversidadOficial,
+    ).toBe(true);
+
+    const superiorPorMeritos = resumenPuntaje({
+      ...nuevoExpediente(),
+      formacion: [pregrado, doctorado],
+      experiencia: [
+        periodo("2010-01-01", "2014-12-31", { docenteInvestigador: true, educacionSuperior: true }),
+        periodo("2015-01-01", "2019-12-31", { nivel: "Dirección académica" }),
+      ],
+      categoriaUniversidadOficial: "Profesor Asistente",
+    });
+    expect(superiorPorMeritos.categoriaCalculada).toBe("Profesor Titular");
+  });
 });

@@ -24,6 +24,7 @@ import {
 import { ProgramaAdscripcionSelect } from "../../components/ProgramaAdscripcionSelect";
 import { AccionesRegistro, EnvioBadge, LeyendaEnvios, tonoTexto } from "../../components/revision";
 import {
+  CATEGORIAS,
   CRITERIO_SIMULTANEIDAD,
   COP,
   HORAS_MAX_SEMANALES,
@@ -38,7 +39,9 @@ import {
   fmtDuracion,
   hoyLocalISO,
   horasNum,
+  type Categoria,
   type ParametrosValoracion,
+  type TipoArticulo,
 } from "../../lib/rules";
 import {
   descFormacion,
@@ -1264,7 +1267,7 @@ function FormExperiencia({
       {coincidencia && (
         <div className="mt-4">
           <InlineAlert tone="warning">
-            Esta experiencia coincide temporalmente con otras. En tramos simultáneos solo puntúa la actividad de mayor valor por año según el Decreto 1279.
+            Esta experiencia coincide temporalmente con otras. En tramos simultáneos se liquidan proporcionalmente hasta 40 h/sem (1,0 TC), priorizando la actividad de mayor puntaje anual según el Decreto 1279.
           </InlineAlert>
         </div>
       )}
@@ -1373,10 +1376,10 @@ function ChecklistEscalafon({
         </span>
       </div>
 
-      {usaArticulo26 && (
-        <>
-          <div className="mb-3 rounded-lg border border-border-soft bg-bg/50 px-3 py-2.5 text-[12px]">
-            <label className="flex cursor-pointer items-start gap-2 text-text-primary">
+      <div className="mb-3 rounded-lg border border-border-soft bg-bg/50 p-3 text-[12px]">
+        <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+          {usaArticulo26 && (
+            <label className="flex flex-1 cursor-pointer items-start gap-2 text-text-primary">
               <input
                 type="checkbox"
                 className="mt-0.5 size-4 shrink-0 accent-navy"
@@ -1385,36 +1388,59 @@ function ChecklistEscalafon({
               />
               <span>Se acredita el grado de capitán u oficial superior de las Fuerzas Militares o de la Policía Nacional como alternativa al título profesional (art. 26.1).</span>
             </label>
+          )}
+          <div className="w-full md:max-w-xs">
+            <Field
+              label="Categoría previa en universidad oficial (MT o TC, opcional)"
+              hint="Si acredita categoría vigente en otra universidad pública, se reconoce en el escalafón."
+            >
+              <Select
+                value={exp.categoriaUniversidadOficial ?? ""}
+                onChange={(ev) =>
+                  set((prev) => ({
+                    ...prev,
+                    categoriaUniversidadOficial: ev.target.value as Categoria | "",
+                  }))
+                }
+              >
+                <option value="">Ninguna / No aplica</option>
+                {CATEGORIAS.map((cat) => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </Select>
+            </Field>
           </div>
-          <details className="mb-4 rounded-lg border border-border-soft bg-bg/50 px-3 py-2 text-[12px] text-text-secondary">
-            <summary className="cursor-pointer font-semibold text-navy">
-              Acuerdo 04 de 2004 · Requisitos generales y cómputo de años
-            </summary>
-            <div className="mt-2 flex flex-col gap-2">
-              <p>
-                El digitador avala por separado las condiciones de vinculación, reputación y trayectoria del art. 26.
-                CIARP verifica la formación registrada y la convalidación de títulos extranjeros. El posgrado es
-                preferente para Auxiliar y obligatorio desde Asistente.
-              </p>
-              <p>
-                TC significa tiempo completo y MT, medio tiempo. Para los arts. 43 a 45 se cuenta la duración certificada
-                a TC o MT, una sola vez por requisito. Para el puntaje de experiencia se aplican equivalencias a TC.
-              </p>
-              <p>
-                La exención por talento joven del art. 42 se limita a su numeral 2. La del art. 26 concierne a los
-                numerales 2 y 5 de ese artículo y se verifica en el ingreso.
-                Para acreditar años de docencia militar, selecciona «Docencia universitaria» y marca el periodo
-                de las Fuerzas Militares. Si también corresponde a educación superior, indícalo en ese registro.
-              </p>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-navy underline">
-                <a href="https://umng.edu.co/wp-content/uploads/2026/03/Reglamento-docente.pdf#page=6" target="_blank" rel="noreferrer">Reglamento docente, art. 26</a>
-                <a href="https://umng.edu.co/wp-content/uploads/2026/03/Reglamento-docente.pdf#page=10" target="_blank" rel="noreferrer">Reglamento docente, arts. 42–45</a>
-                <a href="https://www.cancilleria.gov.co/normograma/compilacion/docs/decreto_1070_2015.htm" target="_blank" rel="noreferrer">Decreto 1495 de 2002, compilado en el Decreto 1070 de 2015</a>
-                <a href="https://www.funcionpublica.gov.co/eva/gestornormativo/norma_pdf.php?i=5356#page=3" target="_blank" rel="noreferrer">Decreto 1279 de 2002, arts. 8 y 9</a>
-              </div>
+        </div>
+      </div>
+      {usaArticulo26 && (
+        <details className="mb-4 rounded-lg border border-border-soft bg-bg/50 px-3 py-2 text-[12px] text-text-secondary">
+          <summary className="cursor-pointer font-semibold text-navy">
+            Acuerdo 04 de 2004 · Requisitos generales y cómputo de años
+          </summary>
+          <div className="mt-2 flex flex-col gap-2">
+            <p>
+              El digitador avala por separado las condiciones de vinculación, reputación y trayectoria del art. 26.
+              CIARP verifica la formación registrada y la convalidación de títulos extranjeros. El posgrado es
+              preferente para Auxiliar y obligatorio desde Asistente.
+            </p>
+            <p>
+              TC significa tiempo completo y MT, medio tiempo. Para los arts. 43 a 45 se cuenta la duración certificada
+              a TC o MT, una sola vez por requisito. Para el puntaje de experiencia se aplican equivalencias a TC.
+            </p>
+            <p>
+              La exención por talento joven del art. 42 se limita a su numeral 2. La del art. 26 concierne a los
+              numerales 2 y 5 de ese artículo y se verifica en el ingreso.
+              Para acreditar años de docencia militar, selecciona «Docencia universitaria» y marca el periodo
+              de las Fuerzas Militares. Si también corresponde a educación superior, indícalo en ese registro.
+            </p>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-navy underline">
+              <a href="https://umng.edu.co/wp-content/uploads/2026/03/Reglamento-docente.pdf#page=6" target="_blank" rel="noreferrer">Reglamento docente, art. 26</a>
+              <a href="https://umng.edu.co/wp-content/uploads/2026/03/Reglamento-docente.pdf#page=10" target="_blank" rel="noreferrer">Reglamento docente, arts. 42–45</a>
+              <a href="https://www.cancilleria.gov.co/normograma/compilacion/docs/decreto_1070_2015.htm" target="_blank" rel="noreferrer">Decreto 1495 de 2002, compilado en el Decreto 1070 de 2015</a>
+              <a href="https://www.funcionpublica.gov.co/eva/gestornormativo/norma_pdf.php?i=5356#page=3" target="_blank" rel="noreferrer">Decreto 1279 de 2002, arts. 8 y 9</a>
             </div>
-          </details>
-        </>
+          </div>
+        </details>
       )}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {escalafon.categorias.map((cat) => {
@@ -1454,7 +1480,14 @@ function ChecklistEscalafon({
                 >
                   {cat.cumple ? (
                     <>
-                      <CheckCircle2 className="size-3.5" /> {esAsignada ? "Asignada" : "Cumple"}
+                      <CheckCircle2 className="size-3.5" />{" "}
+                      {cat.homologadaUniversidadOficial
+                        ? esAsignada
+                          ? "Asignada · Univ. oficial"
+                          : "Homologada"
+                        : esAsignada
+                          ? "Asignada"
+                          : "Cumple"}
                     </>
                   ) : (
                     <>
@@ -1611,7 +1644,7 @@ function PasoExperiencia({
                         )}
                         {det?.descartadaPorSimultaneidad && (
                           <p className="mt-1 text-[11px] font-semibold text-navy/80">
-                            Traslapada con experiencia de mayor puntaje (descontada en simultaneidad)
+                            Recortada o descartada en simultaneidad por exceder el tope de 40 h/sem
                           </p>
                         )}
                         {r.observacion?.trim() && <p className="mt-0.5 text-[11px] italic text-text-secondary">Observación: {r.observacion}</p>}
@@ -2026,10 +2059,21 @@ function FormProducto({
                 {(["A1", "A2", "B", "C"] as const).map((c) => <option key={c}>{c}</option>)}
               </Select>
             </Field>
-            <Field label="Tipo de artículo">
-              <div className="flex h-[40px] items-center rounded-[8px] border border-border-soft bg-disabled px-3 text-[14px] text-text-secondary select-none">
-                Artículo completo
-              </div>
+            <Field label="Tipo de artículo" required hint="Factor de puntaje según el Decreto 1279 de 2002.">
+              <Select
+                value={p.tipoArticulo ?? "Artículo completo"}
+                onChange={(e) => setP({ ...p, tipoArticulo: e.target.value as TipoArticulo })}
+              >
+                <option value="Artículo completo">Artículo completo (100 %)</option>
+                {p.tipoArticulo === "Artículo tradicional" && (
+                  <option value="Artículo tradicional">Artículo tradicional (100 %)</option>
+                )}
+                <option value="Comunicación corta">Comunicación corta / artículo corto (60 %)</option>
+                <option value="Reporte de caso">Reporte de caso (30 %)</option>
+                <option value="Revisión de tema">Revisión de tema (30 %)</option>
+                <option value="Carta al editor">Carta al editor (30 %)</option>
+                <option value="Editorial">Editorial (30 %)</option>
+              </Select>
             </Field>
             <Field label="Fecha de publicación" required error={err.fecha}>
               <Input type="date" value={p.fecha ?? ""} error={!!err.fecha} onChange={(e) => setP({ ...p, fecha: e.target.value })} />
@@ -2235,6 +2279,9 @@ function PasoProductividad({
                         <span className="block text-[11px] text-text-secondary">
                           {[
                             p.clasificacion,
+                            p.tipo === "Artículo" && p.tipoArticulo && p.tipoArticulo !== "Artículo completo"
+                              ? p.tipoArticulo
+                              : null,
                             p.fecha && fmtFecha(p.fecha),
                             `${p.autores} autor${p.autores === 1 ? "" : "es"}`,
                             p.issn && `ISSN ${p.issn}`,

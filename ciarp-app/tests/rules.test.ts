@@ -138,6 +138,42 @@ describe("motorExperiencia", () => {
     expect(r.detalle).toHaveLength(0);
     expect(r.sinTope).toBe(0);
   });
+
+  it("liquida proporcionalmente experiencias simultáneas cuando no superan 40 h/sem", () => {
+    const r = motorExperiencia(
+      [
+        { id: "a", ...unAnio, horas: 20, nivel: "Docencia universitaria" },
+        { id: "b", ...unAnio, horas: 12, nivel: "Docencia universitaria" },
+      ],
+      Infinity,
+    );
+    const detA = r.detalle.find((d) => d.id === "a")!;
+    const detB = r.detalle.find((d) => d.id === "b")!;
+    expect(detA.puntos).toBe(2);
+    expect(detB.puntos).toBe(1.2);
+    expect(detA.descartadaPorSimultaneidad).toBe(false);
+    expect(detB.descartadaPorSimultaneidad).toBe(false);
+    expect(r.hayExceso).toBe(false);
+    expect(r.sinTope).toBe(3.2);
+  });
+
+  it("asigna el cupo restante hasta 40 h/sem priorizando la actividad de mayor puntaje anual", () => {
+    const r = motorExperiencia(
+      [
+        { id: "inv", ...unAnio, horas: 20, nivel: "Investigación" },
+        { id: "doc", ...unAnio, horas: 30, nivel: "Docencia universitaria" },
+      ],
+      Infinity,
+    );
+    const detInv = r.detalle.find((d) => d.id === "inv")!;
+    const detDoc = r.detalle.find((d) => d.id === "doc")!;
+    expect(detInv.puntos).toBe(3); // 20/40 * 6
+    expect(detInv.descartadaPorSimultaneidad).toBe(false);
+    expect(detDoc.puntos).toBe(2); // 20/40 * 4 (cupo restante)
+    expect(detDoc.descartadaPorSimultaneidad).toBe(true);
+    expect(r.hayExceso).toBe(true);
+    expect(r.sinTope).toBe(5);
+  });
 });
 
 describe("aniosCertificados", () => {

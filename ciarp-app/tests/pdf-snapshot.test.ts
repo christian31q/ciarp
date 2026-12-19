@@ -256,4 +256,28 @@ describe("exportación desde el snapshot de cierre", () => {
     expect(html).toContain("Vigencia 2026");
     expect(html).toContain("23.924");
   });
+
+  it("renderiza categoría de universidad oficial y tipo de artículo distinto de completo", () => {
+    const exp = expedienteConCierre();
+    exp.categoriaUniversidadOficial = "Profesor Asociado";
+    exp.productividad = [{
+      id: "art-corto",
+      tipo: "Artículo",
+      tipoArticulo: "Comunicación corta",
+      clasificacion: "A1",
+      nombre: "Revista Científica",
+      titulo: "Hallazgo breve",
+      autores: 1,
+      requierePares: false,
+    }];
+    const html = generarHTMLExpediente(
+      { ...exp, historial: [] },
+      "th",
+      undefined,
+      DEFAULT_PARAMETROS_VALORACION,
+      1,
+    );
+    expect(html).toContain("<label>Categoría univ. oficial</label><span>Profesor Asociado</span>");
+    expect(html).toContain("Artículo · Comunicación corta · A1");
+  });
 });

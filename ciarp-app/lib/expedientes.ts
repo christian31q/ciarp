@@ -2,6 +2,7 @@ import type { BitacoraEntry, Expediente } from "@/src/lib/store";
 import type { Db, ObjectId } from "mongodb";
 import { DEFAULT_EXPEDIENTES_COLLECTION } from "@/lib/mongodb";
 import { programaValidoParaAdscripcion } from "@/src/lib/catalogo-academico";
+import { CATEGORIAS, type Categoria } from "@/src/lib/rules";
 
 export type StoredExpediente = Expediente & {
   _id?: ObjectId;
@@ -49,6 +50,9 @@ export function validateExpediente(value: unknown): value is Expediente {
     (value.fechaCierre === undefined || typeof value.fechaCierre === "string") &&
     (value.fechaCorte === undefined || typeof value.fechaCorte === "string") &&
     (value.parametrosConfigVersion === undefined || typeof value.parametrosConfigVersion === "string") &&
+    (value.categoriaUniversidadOficial === undefined ||
+      value.categoriaUniversidadOficial === "" ||
+      CATEGORIAS.includes(value.categoriaUniversidadOficial as Categoria)) &&
     (value.pasosCompletados === undefined ||
       (Array.isArray(value.pasosCompletados) &&
         value.pasosCompletados.every((step) => Number.isInteger(step) && step >= 0 && step <= 4)))

@@ -394,7 +394,7 @@ export function fmtDiasReconocidos(totalDias: number): string {
 //   no puntúan en el tramo simultáneo.
 // ---------------------------------------------------------------------------
 export const CRITERIO_SIMULTANEIDAD =
-  "Cuando existen experiencias simultáneas en un mismo periodo, se reconoce el 100 % del tramo a la actividad de mayor puntaje anual según el Decreto 1279; las simultáneas de menor puntaje no suman en el tramo traslapado.";
+  "Cuando existen experiencias simultáneas en un mismo periodo, se liquidan proporcionalmente en orden de mayor puntaje anual según el Decreto 1279 (art. 9, parágrafo IV) hasta un máximo de 40 horas semanales (1,0 equivalente a tiempo completo); el excedente sobre 40 h/sem no suma.";
 
 export interface ExpIntervalo {
   id?: string;
@@ -573,42 +573,57 @@ export function motorExperiencia(regs: ExpIntervalo[], tope: number, limite?: Li
     const activos = efectivos.filter((r) => r.effA <= a && r.b >= b);
     if (activos.length === 0) continue;
 
-    // Precedencia: mayor puntaje/año del Decreto 1279; desempate por horas reconocibles y orden de registro.
+    // Precedencia: mayor puntaje/año del Decreto 1279; en empate, Docencia antes que Dirección
+    // (mismo orden que el formato oficial); luego más horas reconocibles y orden de registro.
+    const ordenActividad = (nivel: NivelExp) =>
+      nivel === "Investigación" ? 1 : nivel === "Docencia universitaria" ? 2 : nivel === "Dirección académica" ? 3 : 4;
     const ordenados = [...activos].sort((x, y) => {
       const diffPts = PUNTOS_EXPERIENCIA_ANIO[y.nivel] - PUNTOS_EXPERIENCIA_ANIO[x.nivel];
       if (diffPts !== 0) return diffPts;
+      const diffAct = ordenActividad(x.nivel) - ordenActividad(y.nivel);
+      if (diffAct !== 0) return diffAct;
       const diffHoras = Math.min(y.horas, HORAS_MAX_SEMANALES) - Math.min(x.horas, HORAS_MAX_SEMANALES);
       if (diffHoras !== 0) return diffHoras;
       return x.idx - y.idx;
     });
 
-    const ganador = ordenados[0];
-    const perdedores = ordenados.slice(1);
     const diasTramo = Math.round((b - a) / MS_DIA);
-    const aniosTramo =
-      a === ganador.a && b === ganador.b
-        ? ganador.aniosCal
-        : duracionCalendario(isoDeMs(a), isoDeMs(b - MS_DIA)).decimal;
-    const fraccionCert = ganador.b > ganador.a ? (b - a) / (ganador.b - ganador.a) : 0;
-    const asignadas = Math.min(ganador.horas, HORAS_MAX_SEMANALES);
-    const factorDed = asignadas / HORAS_MAX_SEMANALES;
+    let cupoRestante = HORAS_MAX_SEMANALES;
+    const reconocidasPorId: Record<string, number> = {};
 
-    acc[ganador.id].puntos += aniosTramo * factorDed * PUNTOS_EXPERIENCIA_ANIO[ganador.nivel];
-    acc[ganador.id].horasPond += asignadas * fraccionCert;
-    acc[ganador.id].diasRec += diasTramo;
-    acc[ganador.id].aniosDecRec += aniosTramo;
-    acc[ganador.id].aniosTC += aniosTramo * factorDed;
+    for (const reg of ordenados) {
+      const solicitadas = Math.min(reg.horas, HORAS_MAX_SEMANALES);
+      const asignadas = Math.min(solicitadas, cupoRestante);
+      cupoRestante = Math.max(0, cupoRestante - asignadas);
+      reconocidasPorId[reg.id] = r2(asignadas);
+
+      if (asignadas > 0) {
+        const aniosTramo =
+          a === reg.a && b === reg.b
+            ? reg.aniosCal
+            : duracionCalendario(isoDeMs(a), isoDeMs(b - MS_DIA)).decimal;
+        const fraccionCert = reg.b > reg.a ? (b - a) / (reg.b - reg.a) : 0;
+        const factorDed = asignadas / HORAS_MAX_SEMANALES;
+
+        acc[reg.id].puntos += aniosTramo * factorDed * PUNTOS_EXPERIENCIA_ANIO[reg.nivel];
+        acc[reg.id].horasPond += asignadas * fraccionCert;
+        acc[reg.id].diasRec += diasTramo;
+        acc[reg.id].aniosDecRec += aniosTramo;
+        acc[reg.id].aniosTC += aniosTramo * factorDed;
+      }
+
+      if (activos.length > 1) {
+        acc[reg.id].simultanea = true;
+        if (asignadas < solicitadas) {
+          acc[reg.id].descartada = true;
+        }
+      }
+    }
 
     if (activos.length > 1) {
-      acc[ganador.id].simultanea = true;
-      for (const p of perdedores) {
-        acc[p.id].simultanea = true;
-        acc[p.id].descartada = true;
-      }
       const sumaHoras = activos.reduce((s, r) => s + r.horas, 0);
       if (sumaHoras > HORAS_MAX_SEMANALES) hayExceso = true;
-      const reconocidasPorId: Record<string, number> = { [ganador.id]: r2(asignadas) };
-      for (const p of perdedores) reconocidasPorId[p.id] = 0;
+      const horasReconocidasTramo = HORAS_MAX_SEMANALES - cupoRestante;
 
       const ids = activos.map((r) => r.id).sort();
       const ult = simultaneos[simultaneos.length - 1];
@@ -620,7 +635,7 @@ export function motorExperiencia(regs: ExpIntervalo[], tope: number, limite?: Li
           fin: isoDeMs(b - MS_DIA),
           ids,
           horasRegistradas: r2(sumaHoras),
-          horasReconocidas: r2(asignadas),
+          horasReconocidas: r2(horasReconocidasTramo),
           reconocidasPorId,
         });
       }

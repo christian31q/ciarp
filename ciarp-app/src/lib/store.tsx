@@ -153,7 +153,10 @@ export type EstadoGeneral = "En proceso" | "Completada";
 export interface SnapshotValoracion {
   valorPunto?: number;
   vigenciaPunto?: string;
-  datosCierre?: Pick<Expediente, "docente" | "comentario" | "observacionProfesor" | "verificacionesEscalafon">;
+  datosCierre?: Pick<
+    Expediente,
+    "docente" | "comentario" | "observacionProfesor" | "verificacionesEscalafon" | "categoriaUniversidadOficial"
+  >;
   baseRecalculada?: boolean;
   numero: number;
   fecha: string;
@@ -229,6 +232,7 @@ export interface Expediente {
   fechaCorte?: string;
   parametrosConfigVersion?: string;
   verificacionesEscalafon?: Record<string, boolean>;
+  categoriaUniversidadOficial?: Categoria | "";
   estado: EstadoGeneral;
   reglasVersion: string;
   valorPunto: number;
@@ -991,6 +995,7 @@ export function resumenPuntaje(
   const escalafon = evaluarEscalafon(
     {
       formacionValida,
+      categoriaUniversidadOficial: expediente.categoriaUniversidadOficial ?? "",
       aniosTC,
       periodos: periodosEscalafon(e.experiencia, limiteFechaExperiencia(formacionValida)?.fechaHabilitante),
       productosVigentesCount: e.productividad.length,

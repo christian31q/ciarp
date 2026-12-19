@@ -6,6 +6,7 @@ export function datosCierre(e: Expediente) {
     comentario: e.comentario,
     observacionProfesor: e.observacionProfesor ?? "",
     verificacionesEscalafon: e.verificacionesEscalafon ?? {},
+    categoriaUniversidadOficial: e.categoriaUniversidadOficial ?? "",
   });
 }
 

@@ -224,7 +224,7 @@ export function generarHTMLExpediente(
       const hReg = e.dedicacion === "Tiempo completo" ? 40 : e.dedicacion === "Medio tiempo" ? 20 : horasNum(e.horas)
       const notas = [
         det?.notaValidacion ? esc(det.notaValidacion) : "",
-        det?.descartadaPorSimultaneidad ? "Traslapada con experiencia de mayor puntaje (descontada en simultaneidad)" : "",
+        det?.descartadaPorSimultaneidad ? "Recortada o descartada en simultaneidad por exceder el tope de 40 h/sem" : "",
       ].filter(Boolean).join(" · ")
       return `<tr${filaCls(e, segunda)}>
         <td><strong>${esc(e.entidad)}</strong><br/><span class="muted">${esc(e.nivel)} · ${esc(e.dedicacion)} (${hReg} h/sem)</span>${
@@ -267,6 +267,8 @@ export function generarHTMLExpediente(
           : "—"
       return `<tr${filaCls(p, segunda)}>
         <td><strong>${esc(tituloMostrar)}</strong>${revistaLinea}<br/><span class="muted">${esc(p.tipo)}${
+          p.tipo === "Artículo" && p.tipoArticulo && p.tipoArticulo !== "Artículo completo" ? ` · ${esc(p.tipoArticulo)}` : ""
+        }${
           p.subtipo ? ` · ${esc(p.subtipo)}` : ""
         }${p.clasificacion ? ` · ${esc(p.clasificacion)}` : ""}${
           p.fecha ? ` · ${fmtFecha(p.fecha)}` : ""
@@ -435,6 +437,11 @@ export function generarHTMLExpediente(
     <div class="field"><label>Facultad</label><span>${esc(d.facultad || "—")}</span></div>
     <div class="field"><label>Sede</label><span>${esc(d.sede || "—")}</span></div>
     <div class="field"><label>Programa académico</label><span>${esc(programaPorId(d.programaId)?.nombre ?? "—")}</span></div>
+    ${
+      expDocumento.categoriaUniversidadOficial
+        ? `<div class="field"><label>Categoría univ. oficial</label><span>${esc(expDocumento.categoriaUniversidadOficial)}</span></div>`
+        : ""
+    }
     <div class="field"><label>Tipo de vinculación</label><span>Docente de planta</span></div>
     <div class="field"><label>Dedicación</label><span>${esc(d.dedicacion || "—")}${
       d.dedicacion === "Horas semanales" && d.horasDedicacion
