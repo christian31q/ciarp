@@ -6,6 +6,7 @@
 // Todo contenido ingresado por usuarios se escapa antes de insertarse en HTML.
 // ---------------------------------------------------------------------------
 import {
+  COP,
   CRITERIO_SIMULTANEIDAD,
   HORAS_MAX_SEMANALES,
   duracionCalendario,
@@ -15,6 +16,7 @@ import {
   hoyLocalISO,
   horasNum,
 } from "./rules"
+import { programaPorId } from "./catalogo-academico"
 import {
   DEFAULT_CRITERIOS_ESCALAFON,
   type ConfigCategoriaEscalafon,
@@ -316,18 +318,35 @@ export function generarHTMLExpediente(
     ? `<p class="legend"><span class="envio envio-primer">● Primer envío</span> <span class="envio envio-segundo">● Segundo envío</span> <span class="envio envio-excluido">● No tenido en cuenta</span> <span class="envio envio-reemplazado">● Reemplazado por corrección</span></p>`
     : ""
 
+  const valorPuntoDoc = snapshot?.valorPunto ?? expDocumento.valorPunto ?? 0
+  const vigenciaPuntoDoc = snapshot?.vigenciaPunto ?? expDocumento.vigenciaPunto
+  const factorDed = d.dedicacion === "Medio tiempo" ? 0.5 : 1
+  const estimativo = r.total * valorPuntoDoc * factorDed
+  const estimativoHTML =
+    valorPuntoDoc > 0 && !campoAusente("total")
+      ? `<h2>Estimativo salarial preliminar</h2>
+  <table><colgroup><col/><col style="width:28%"/></colgroup>
+    <tbody>
+      <tr><td>Valor del punto${vigenciaPuntoDoc ? ` · Vigencia ${esc(vigenciaPuntoDoc)}` : ""}</td><td class="num">${esc(COP(valorPuntoDoc))}</td></tr>
+      <tr><td>Proporcionalidad de dedicación</td><td class="num">×${factorDed}</td></tr>
+      <tr class="total-row"><td>Estimativo preliminar</td><td class="num">${esc(COP(estimativo))}</td></tr>
+    </tbody>
+  </table>
+  <p class="note">Este estimativo es informativo y no constituye un acto administrativo.</p>`
+      : ""
+
   const anteriores = (exp.historial ?? []).filter((h) => h.numero <= numeroSeleccionado)
   const hist = anteriores
     .map(
       (h) =>
-        `<tr${h.numero === numeroSeleccionado ? " class=\"total-row\"" : ""}><td>Valoración ${h.numero} (${esc(h.fecha)})</td><td>${esc(h.categoria)}</td><td class="num">${puntosHistoricos("formacion", h.formacion)}</td><td class="num">${puntosHistoricos("experiencia", h.experiencia)}</td><td class="num">${puntosHistoricos("productividad", h.productividad)}</td><td class="num"><strong>${puntosHistoricos("total", h.total)}</strong></td></tr>`,
+        `<tr${h.numero === numeroSeleccionado ? " class=\"total-row\"" : ""}><td>Valoración ${h.numero} (${esc(h.fecha)})</td><td>${esc(h.categoria)}</td><td class="num">${puntosHistoricos("formacion", h.formacion)}</td><td class="num">${puntosHistoricos("puntosCategoria", h.puntosCategoria)}</td><td class="num">${puntosHistoricos("experiencia", h.experiencia)}</td><td class="num">${puntosHistoricos("productividad", h.productividad)}</td><td class="num"><strong>${puntosHistoricos("total", h.total)}</strong></td></tr>`,
     )
     .join("")
   const histHTML =
     anteriores.length > 1 && hist
       ? `<h2>Histórico de valoraciones</h2>
-  <table><colgroup><col style="width:24%"/><col style="width:26%"/><col/><col/><col/><col/></colgroup>
-    <thead><tr><th>Valoración</th><th>Categoría</th><th class="num">Formación</th><th class="num">Experiencia</th><th class="num">Productividad</th><th class="num">Total</th></tr></thead>
+  <table><colgroup><col style="width:22%"/><col style="width:20%"/><col/><col/><col/><col/><col/></colgroup>
+    <thead><tr><th>Valoración</th><th>Categoría</th><th class="num">Formación</th><th class="num">Pts. categoría</th><th class="num">Experiencia</th><th class="num">Productividad</th><th class="num">Total</th></tr></thead>
     <tbody>${hist}</tbody>
   </table>`
       : ""
@@ -415,6 +434,7 @@ export function generarHTMLExpediente(
     <div class="field"><label>Identificación</label><span>${esc(d.identificacion || "—")}</span></div>
     <div class="field"><label>Facultad</label><span>${esc(d.facultad || "—")}</span></div>
     <div class="field"><label>Sede</label><span>${esc(d.sede || "—")}</span></div>
+    <div class="field"><label>Programa académico</label><span>${esc(programaPorId(d.programaId)?.nombre ?? "—")}</span></div>
     <div class="field"><label>Tipo de vinculación</label><span>Docente de planta</span></div>
     <div class="field"><label>Dedicación</label><span>${esc(d.dedicacion || "—")}${
       d.dedicacion === "Horas semanales" && d.horasDedicacion
@@ -457,6 +477,7 @@ export function generarHTMLExpediente(
       <tr class="total-row"><td>Puntaje total</td><td class="num">${puntosHistoricos("total", r.total)}</td></tr>
     </tbody>
   </table>
+  ${estimativoHTML}
   ${histHTML}
   ${detalleFaltanteHTML}
 

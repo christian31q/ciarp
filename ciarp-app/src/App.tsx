@@ -95,7 +95,7 @@ function Aplicacion({ onLogout }: { onLogout: () => void }) {
   // Segunda valoración: guarda el resultado actual en el histórico y abre una
   // nueva valoración sobre el mismo expediente sin sobrescribir el primer envío.
   const segundaValoracion = async (id: string) => {
-    if (!esDigitador || operacionEnCurso.current) return;
+    if (operacionEnCurso.current) return;
     const e = expedientes.find((x) => x.id === id);
     if (!e) return;
     operacionEnCurso.current = true;
@@ -141,7 +141,7 @@ function Aplicacion({ onLogout }: { onLogout: () => void }) {
       )}
       {route === "exportar" && <Exportar
           onDevolverEdicion={esDigitador && !operacion ? devolverEdicion : undefined}
-          onSegundaValoracion={esDigitador && !operacion ? segundaValoracion : undefined}
+          onSegundaValoracion={!operacion ? segundaValoracion : undefined}
           onContinuar={!esDigitador && !operacion ? continuar : undefined}
         />}
       {route === "configuracion" && <Configuracion tabInicial={configTab} />}

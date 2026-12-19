@@ -852,7 +852,7 @@ function horasExperiencia(e: Experiencia): number {
 
 export function esEducacionSuperior(e: Experiencia): boolean {
   if (e.educacionSuperior !== undefined) return e.educacionSuperior === true;
-  return e.nivel === "Docencia universitaria" && e.docenciaMilitar !== true;
+  return (e.nivel === "Docencia universitaria" || e.nivel === "Dirección académica") && e.docenciaMilitar !== true;
 }
 
 function periodosEscalafon(experiencias: Experiencia[], desde: string | undefined) {
@@ -878,7 +878,15 @@ function periodosEscalafon(experiencias: Experiencia[], desde: string | undefine
     aniosCertificados(docenciaDireccion.filter(tiempoCompleto))) / 2;
   return {
     docenciaAuxiliar,
-    profesional: aniosCertificados(certificados.filter((e) => e.nivel === "Profesional calificada (no docente)")),
+    profesional: aniosCertificados(
+      certificados.filter(
+        (e) =>
+          e.nivel === "Profesional calificada (no docente)" &&
+          (e.dedicacion === "Tiempo completo" ||
+            e.dedicacion === "Medio tiempo" ||
+            horasExperiencia(e) >= 20),
+      ),
+    ),
     investigacionTC: aniosCertificados(investigacion.filter(tiempoCompleto)),
     docenciaSuperior: aniosCertificados(docencia),
     investigacion: aniosCertificados(investigacion),
@@ -1171,7 +1179,7 @@ const demo: Expediente[] = [
     docente: {
       nombre: "Laura Marcela Rincón Torres",
       identificacion: "TEST-1001",
-      facultad: "Facultad de Ingeniería",
+      facultad: "Facultad de Ingeniería (Bogotá)",
       dedicacion: "Tiempo completo",
       sede: "Sede Calle 100",
     },
@@ -1295,9 +1303,9 @@ const demo: Expediente[] = [
     docente: {
       nombre: "Andrés Felipe Cárdenas Mejía",
       identificacion: "TEST-1002",
-      facultad: "Facultad de Medicina",
+      facultad: "Facultad de Medicina y Ciencias de la Salud",
       dedicacion: "Tiempo completo",
-      sede: "Sede Cajicá",
+      sede: "Sede Medicina",
     },
     categoria: "",
     formacion: [
@@ -1423,7 +1431,7 @@ const demo: Expediente[] = [
     docente: {
       nombre: "Natalia Andrea Salazar Gómez",
       identificacion: "TEST-1003",
-      facultad: "Facultad de Ciencias Sociales",
+      facultad: "Facultad de Relaciones Internacionales, Estrategia y Seguridad (Bogotá)",
       dedicacion: "Tiempo completo",
       sede: "Sede Calle 100",
     },
@@ -1558,7 +1566,7 @@ const demo: Expediente[] = [
     docente: {
       nombre: "Camilo Esteban Pardo León",
       identificacion: "TEST-1004",
-      facultad: "Facultad de Artes y Humanidades",
+      facultad: "Facultad de Educación y Humanidades",
       dedicacion: "Tiempo completo",
       sede: "Sede Cajicá",
     },
@@ -1665,7 +1673,7 @@ const demo: Expediente[] = [
     docente: {
       nombre: "Juliana Marcela Herrera Castro",
       identificacion: "TEST-1005",
-      facultad: "Facultad de Administración",
+      facultad: "Facultad de Ciencias Económicas (Bogotá)",
       dedicacion: "Tiempo completo",
       sede: "Sede Calle 100",
     },
@@ -1810,7 +1818,7 @@ const demo: Expediente[] = [
     docente: {
       nombre: "Ricardo Andrés Molina Vélez",
       identificacion: "TEST-1006",
-      facultad: "Facultad de Ciencias Naturales",
+      facultad: "Facultad de Ciencias Básicas y Aplicadas",
       dedicacion: "Tiempo completo",
       sede: "Sede Cajicá",
     },
@@ -1919,7 +1927,7 @@ const demo: Expediente[] = [
     docente: {
       nombre: "María Fernanda Torres Ruiz",
       identificacion: "TEST-1007",
-      facultad: "Facultad de Educación",
+      facultad: "Facultad de Educación y Humanidades",
       dedicacion: "Medio tiempo",
       sede: "Sede Calle 100",
     },
@@ -2094,7 +2102,7 @@ const demo: Expediente[] = [
     docente: {
       nombre: "Santiago Alejandro Gómez Restrepo",
       identificacion: "TEST-1008",
-      facultad: "Facultad de Ingeniería Industrial",
+      facultad: "Facultad de Ingeniería (Bogotá)",
       dedicacion: "Tiempo completo",
       sede: "Sede Calle 100",
     },

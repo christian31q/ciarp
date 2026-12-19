@@ -82,7 +82,10 @@ function AdminEditDocente({
   const actualizarAdscripcion = (cambio: Partial<Expediente["docente"]>) => {
     const docente = { ...d, ...cambio };
     if (cambio.sede && cambio.sede !== d.sede && cambio.facultad === undefined) {
-      docente.facultad = facultadParaSede(d.facultad, cambio.sede);
+      const adaptada = facultadParaSede(d.facultad, cambio.sede);
+      docente.facultad = facultadesParaSede(cambio.sede).some((facultad) => facultad.nombre === adaptada)
+        ? adaptada
+        : "";
     }
     const cambioCombinacion =
       (cambio.sede !== undefined && cambio.sede !== d.sede) ||
@@ -141,17 +144,6 @@ function AdminEditDocente({
         <Field label="Identificación" required error={err.identificacion}>
           <Input value={d.identificacion} error={!!err.identificacion} onChange={(e) => setD({ ...d, identificacion: e.target.value })} />
         </Field>
-        <Field label="Facultad">
-          <Select value={d.facultad} onChange={(e) => actualizarAdscripcion({ facultad: e.target.value })}>
-            <option value="">Seleccione…</option>
-            {d.facultad && !facultades.some((facultad) => facultad.nombre === d.facultad) && (
-              <option value={d.facultad}>{d.facultad} (registro anterior)</option>
-            )}
-            {facultades.map((facultad) => (
-              <option key={facultad.id} value={facultad.nombre}>{facultad.nombre}</option>
-            ))}
-          </Select>
-        </Field>
         <Field label="Sede">
           <Select
             value={d.sede}
@@ -161,6 +153,17 @@ function AdminEditDocente({
             <option>Sede Calle 100</option>
             <option>Sede Cajicá</option>
             <option>Sede Medicina</option>
+          </Select>
+        </Field>
+        <Field label="Facultad">
+          <Select value={d.facultad} onChange={(e) => actualizarAdscripcion({ facultad: e.target.value })}>
+            <option value="">Seleccione…</option>
+            {d.facultad && !facultades.some((facultad) => facultad.nombre === d.facultad) && (
+              <option value={d.facultad}>{d.facultad} (registro anterior)</option>
+            )}
+            {facultades.map((facultad) => (
+              <option key={facultad.id} value={facultad.nombre}>{facultad.nombre}</option>
+            ))}
           </Select>
         </Field>
         <div className="md:col-span-2">

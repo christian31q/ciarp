@@ -92,21 +92,6 @@ export const TOPE_PRODUCTIVIDAD: Record<Categoria, number> = {
   "Profesor Titular": 540,
 };
 
-// Determina la categoría orientativa según nivel máximo de formación y años de experiencia.
-export function calcularCategoriaAutomatica(
-  formacion: { nivel: string }[],
-  experienciaAnios: number
-): Categoria {
-  const niveles = formacion.map((f) => f.nivel);
-  const tieneDoctorado = niveles.includes("Doctorado");
-  const tieneMaestria = niveles.includes("Maestría");
-
-  if (tieneDoctorado && experienciaAnios >= 8) return "Profesor Titular";
-  if (tieneDoctorado) return "Profesor Asociado";
-  if (tieneMaestria) return "Profesor Asistente";
-  return "Profesor Auxiliar";
-}
-
 // --- Formación académica ---
 export type TipoPregrado =
   | "Pregrado general"
@@ -463,16 +448,28 @@ export function aniosCertificados(periodos: { inicio: string; fin: string }[]): 
     .sort((a, b) => a.inicio.localeCompare(b.inicio));
   let actual = ordenados[0];
   if (!actual) return 0;
-  let anios = 0;
+  const segmentos: { inicio: string; fin: string }[] = [];
   for (const siguiente of ordenados.slice(1)) {
     if (diaUTC(siguiente.inicio) <= diaUTC(actual.fin) + MS_DIA) {
       if (siguiente.fin > actual.fin) actual = { ...actual, fin: siguiente.fin };
     } else {
-      anios += duracionCalendario(actual.inicio, actual.fin).decimal;
+      segmentos.push(actual);
       actual = siguiente;
     }
   }
-  return anios + duracionCalendario(actual.inicio, actual.fin).decimal;
+  segmentos.push(actual);
+  let anios = 0;
+  let meses = 0;
+  let dias = 0;
+  for (const seg of segmentos) {
+    const dur = duracionCalendario(seg.inicio, seg.fin);
+    anios += dur.anios;
+    meses += dur.meses;
+    dias += dur.dias;
+  }
+  anios += Math.floor(meses / 12);
+  meses %= 12;
+  return anios + meses / 12 + dias / 365.25;
 }
 
 function duracionDesdeDias(dias: number, aniosDecimal: number): Duracion {

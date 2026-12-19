@@ -73,6 +73,15 @@ describe("catálogo académico UMNG", () => {
       "Facultad de Ingeniería (Campus Nueva Granada)",
       "Sede Cajicá",
     )).toBe(true);
+    expect(facultadCoincide(
+      "Facultad de Ciencias Básicas",
+      "Facultad de Ciencias Básicas y Aplicadas",
+    )).toBe(true);
+    expect(facultadCoincide(
+      "Facultad de Relaciones Internacionales",
+      "Facultad de Relaciones Internacionales, Estrategia y Seguridad (Bogotá)",
+      "Sede Calle 100",
+    )).toBe(true);
   });
 
   it("no altera el puntaje al cambiar únicamente la adscripción", () => {

@@ -199,12 +199,14 @@ export function normalizarBusquedaCatalogo(texto: string): string {
 }
 
 const ALIAS_FACULTAD: Record<string, string[]> = {
+  "facultad de ciencias basicas": ["basicas"],
   "facultad de ciencias economicas": ["economicas-calle100", "economicas-cajica"],
   "facultad de derecho": ["derecho-calle100", "derecho-cajica"],
   "facultad de educacion": ["educacion"],
   "facultad de estudios a distancia": ["faedis"],
   "facultad de ingenieria": ["ingenieria-calle100", "ingenieria-cajica"],
   "facultad de medicina": ["medicina"],
+  "facultad de relaciones internacionales": ["ries-calle100", "ries-cajica"],
   "facultad de relaciones internacionales estrategia y seguridad": ["ries-calle100", "ries-cajica"],
 };
 

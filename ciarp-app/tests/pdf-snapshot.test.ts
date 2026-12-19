@@ -241,4 +241,19 @@ describe("exportación desde el snapshot de cierre", () => {
     expect(html).toContain("Detalle de títulos no disponible en el cierre histórico.");
     expect(html).not.toContain("<strong>Pregrado ficticio</strong>");
   });
+
+  it("incluye programa académico, columna de puntos de categoría y estimativo salarial preliminar", () => {
+    const exp = expedienteConCierre();
+    exp.docente.programaId = "ingenieria-en-multimedia";
+    exp.docente.facultad = "Facultad de Ingeniería (Bogotá)";
+    exp.docente.sede = "Sede Calle 100";
+    exp.valorPunto = 23924;
+    exp.vigenciaPunto = "2026";
+    const html = generarHTMLExpediente(exp, "th", undefined, undefined, 2);
+    expect(html).toContain("<label>Programa académico</label><span>Ingeniería en Multimedia</span>");
+    expect(html).toContain('<th class="num">Pts. categoría</th>');
+    expect(html).toContain("Estimativo salarial preliminar");
+    expect(html).toContain("Vigencia 2026");
+    expect(html).toContain("23.924");
+  });
 });

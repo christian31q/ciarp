@@ -82,7 +82,7 @@ export interface ResultadoEscalafon {
 }
 
 export interface DatosEvaluacionEscalafon {
-  formacionValida: { nivel: string }[];
+  formacionValida: { nivel: string; titulo?: string }[];
   aniosTC: {
     docenciaDireccion: number;
     profesional: number;
@@ -295,10 +295,12 @@ function evaluarCriterio(
   const niveles = datos.formacionValida.map((f) => f.nivel);
   const req = c.minimo ?? 1;
   const periodos = datos.periodos;
+  const EPS_ANIOS = 1e-9;
   function evaluarAnios(valor: number, unidad = "TC") {
+    const ajustado = valor + EPS_ANIOS;
     return {
-      cumple: valor >= req,
-      detalle: `${Math.floor(valor)} de ${req} ${req === 1 ? "año" : "años"} ${unidad}`,
+      cumple: ajustado >= req,
+      detalle: `${Math.floor(ajustado)} de ${req} ${req === 1 ? "año" : "años"} ${unidad}`,
     };
   }
 
@@ -341,9 +343,11 @@ function evaluarCriterio(
     case "experiencia_titular": {
       const superior = periodos?.educacionSuperior ?? 0;
       const investigador = periodos?.docenteInvestigador ?? 0;
+      const superiorAjustado = superior + EPS_ANIOS;
+      const investigadorAjustado = investigador + EPS_ANIOS;
       return {
-        cumple: superior >= 10 && investigador >= 5,
-        detalle: `${Math.floor(superior)} de 10 años en educación superior · ${Math.floor(investigador)} de 5 como docente investigador`,
+        cumple: superiorAjustado >= 10 && investigadorAjustado >= 5,
+        detalle: `${Math.floor(superiorAjustado)} de 10 años en educación superior · ${Math.floor(investigadorAjustado)} de 5 como docente investigador`,
       };
     }
     case "docencia_militar_tc":
@@ -356,10 +360,22 @@ function evaluarCriterio(
       if (!niveles.includes("Pregrado")) faltantes.push("título profesional");
       if (c.id === "asis-militar" && !niveles.includes("Especialización")) faltantes.push("especialización en docencia");
       if (c.id === "asoc-militar" && !niveles.includes("Maestría")) faltantes.push("maestría");
+      if (c.id === "tit-militar" && !niveles.includes("Doctorado")) faltantes.push("doctorado");
+      let notaEspecializacion = "";
+      if (c.id === "asis-militar" && niveles.includes("Especialización")) {
+        const especializaciones = datos.formacionValida
+          .filter((f) => f.nivel === "Especialización")
+          .map((f) => (f.titulo ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase())
+          .filter((titulo) => titulo && titulo !== "especializacion");
+        const tieneDocencia = especializaciones.some((titulo) => /docenc|pedagog|educaci/i.test(titulo));
+        if (especializaciones.length > 0 && !tieneDocencia) {
+          notaEspecializacion = " · Verificar que la especialización sea en docencia";
+        }
+      }
       return {
         acreditado,
         cumple: acreditado && tiempo.cumple && faltantes.length === 0,
-        detalle: faltantes.length ? `${tiempo.detalle} · Falta acreditar ${faltantes.join(" y ")}` : tiempo.detalle,
+        detalle: `${faltantes.length ? `${tiempo.detalle} · Falta acreditar ${faltantes.join(" y ")}` : tiempo.detalle}${notaEspecializacion}`,
       };
     }
     case "exp_docencia_direccion":

@@ -238,4 +238,90 @@ describe("Escalafón de ingreso · Acuerdo 04 de 2004 de la UMNG", () => {
     expect(resumenPuntaje(expediente, custom).categoriaCalculada).toBe("Profesor Asistente");
     expect(resumenPuntaje(expediente).categoriaCalculada).toBe("Profesor Asociado");
   });
+
+  it("considera Dirección académica como educación superior por defecto salvo exclusión explícita", () => {
+    const dirUnAnio = periodo("2010-01-01", "2010-12-31", {
+      nivel: "Dirección académica",
+      dedicacion: "Tiempo completo",
+      horas: "40",
+    });
+    expect(evaluar([pregrado], [dirUnAnio]).categoriaCalculada).toBe("Profesor Auxiliar");
+    expect(evaluar([pregrado], [{ ...dirUnAnio, educacionSuperior: false }]).categoriaCalculada).toBe("");
+
+    const cincoInv = periodo("2010-01-01", "2014-12-31", {
+      docenteInvestigador: true,
+      educacionSuperior: true,
+    });
+    const cincoDir = periodo("2015-01-01", "2019-12-31", {
+      nivel: "Dirección académica",
+    });
+    expect(evaluar([pregrado, doctorado], [cincoInv, cincoDir]).categoriaCalculada).toBe("Profesor Titular");
+    expect(evaluar([pregrado, doctorado], [cincoInv, { ...cincoDir, educacionSuperior: false }]).categoriaCalculada).not.toBe("Profesor Titular");
+  });
+
+  it("evalúa sin error de redondeo contratos bimestrales no contiguos en arts. 42 y 43", () => {
+    const seisBimestres = [
+      periodo("2015-01-01", "2015-02-28", { dedicacion: "Tiempo completo", horas: "40" }),
+      periodo("2015-04-01", "2015-05-31", { dedicacion: "Tiempo completo", horas: "40" }),
+      periodo("2015-07-01", "2015-08-31", { dedicacion: "Tiempo completo", horas: "40" }),
+      periodo("2015-10-01", "2015-11-30", { dedicacion: "Tiempo completo", horas: "40" }),
+      periodo("2016-01-01", "2016-02-29", { dedicacion: "Tiempo completo", horas: "40" }),
+      periodo("2016-04-01", "2016-05-31", { dedicacion: "Tiempo completo", horas: "40" }),
+    ];
+    expect(evaluar([pregrado], seisBimestres).categoriaCalculada).toBe("Profesor Auxiliar");
+
+    const dieciochoBimestres = [2015, 2016, 2017].flatMap((anio) => [
+      periodo(`${anio}-01-01`, `${anio}-02-${anio % 4 === 0 ? "29" : "28"}`),
+      periodo(`${anio}-04-01`, `${anio}-05-31`),
+      periodo(`${anio}-07-01`, `${anio}-08-31`),
+      periodo(`${anio}-10-01`, `${anio}-11-30`),
+      periodo(`${anio + 3}-01-01`, `${anio + 3}-02-${(anio + 3) % 4 === 0 ? "29" : "28"}`),
+      periodo(`${anio + 3}-04-01`, `${anio + 3}-05-31`),
+    ]);
+    expect(evaluar([pregrado, posgrado], dieciochoBimestres).categoriaCalculada).toBe("Profesor Asistente");
+  });
+
+  it("exige dedicación mínima en experiencia profesional y detalla vías militares de arts. 43 y 45", () => {
+    const profesionalHorasBajas = periodo("2010-01-01", "2011-12-31", {
+      nivel: "Profesional calificada (no docente)",
+      dedicacion: "Horas semanales",
+      horas: "4",
+    });
+    expect(evaluar([pregrado], [profesionalHorasBajas]).categoriaCalculada).toBe("");
+
+    const profesionalMT = {
+      ...profesionalHorasBajas,
+      dedicacion: "Medio tiempo" as const,
+      horas: "20",
+    };
+    expect(evaluar([pregrado], [profesionalMT]).categoriaCalculada).toBe("Profesor Auxiliar");
+
+    const espNoDocencia: Formacion = {
+      ...posgrado,
+      titulo: "Especialización en Alta Gerencia",
+    };
+    const militarAsistente = periodo("2010-01-01", "2012-12-31", {
+      docenciaMilitar: true,
+      dedicacion: "Tiempo completo",
+      horas: "40",
+    });
+    const resAsis = evaluar([pregrado, espNoDocencia], [militarAsistente], { "asis-militar": true });
+    const itemAsis = resAsis.escalafon.categorias
+      .flatMap((cat) => cat.items)
+      .find((item) => item.criterio.id === "asis-militar");
+    expect(itemAsis?.cumple).toBe(true);
+    expect(itemAsis?.detalle).toContain("Verificar que la especialización sea en docencia");
+
+    const militarTitular = periodo("2010-01-01", "2019-12-31", {
+      docenciaMilitar: true,
+      dedicacion: "Tiempo completo",
+      horas: "40",
+    });
+    const resTit = evaluar([pregrado, maestria], [militarTitular], { "tit-militar": true });
+    const itemTit = resTit.escalafon.categorias
+      .flatMap((cat) => cat.items)
+      .find((item) => item.criterio.id === "tit-militar");
+    expect(itemTit?.cumple).toBe(false);
+    expect(itemTit?.detalle).toContain("doctorado");
+  });
 });

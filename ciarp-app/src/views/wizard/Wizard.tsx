@@ -297,7 +297,10 @@ function PasoDatos({
   const actualizarAdscripcion = (cambio: Partial<Expediente["docente"]>) => {
     const docente = { ...d, ...cambio };
     if (cambio.sede && cambio.sede !== d.sede && cambio.facultad === undefined) {
-      docente.facultad = facultadParaSede(d.facultad, cambio.sede);
+      const adaptada = facultadParaSede(d.facultad, cambio.sede);
+      docente.facultad = facultadesParaSede(cambio.sede).some((facultad) => facultad.nombre === adaptada)
+        ? adaptada
+        : "";
     }
     const cambioCombinacion =
       (cambio.sede !== undefined && cambio.sede !== d.sede) ||
@@ -326,6 +329,16 @@ function PasoDatos({
           <Field label="Identificación" required error={errores.identificacion}>
             <Input value={d.identificacion} error={!!errores.identificacion} onChange={(e) => upd("identificacion", e.target.value)} />
           </Field>
+          <Field label="Sede" required error={errores.sede}>
+            <Select
+              value={d.sede}
+              error={!!errores.sede}
+              onChange={(e) => actualizarAdscripcion({ sede: e.target.value as Sede | "" })}
+            >
+              <option value="">Seleccionar sede…</option>
+              {SEDES.map((s) => <option key={s}>{s}</option>)}
+            </Select>
+          </Field>
           <Field label="Facultad" required error={errores.facultad}>
             <Select value={d.facultad} error={!!errores.facultad} onChange={(e) => actualizarAdscripcion({ facultad: e.target.value })}>
               <option value="">Seleccionar facultad…</option>
@@ -335,16 +348,6 @@ function PasoDatos({
               {facultades.map((facultad) => (
                 <option key={facultad.id} value={facultad.nombre}>{facultad.nombre}</option>
               ))}
-            </Select>
-          </Field>
-          <Field label="Sede" required error={errores.sede}>
-            <Select
-              value={d.sede}
-              error={!!errores.sede}
-              onChange={(e) => actualizarAdscripcion({ sede: e.target.value as Sede | "" })}
-            >
-              <option value="">Seleccionar sede…</option>
-              {SEDES.map((s) => <option key={s}>{s}</option>)}
             </Select>
           </Field>
           <div className="md:col-span-2">
@@ -1371,16 +1374,8 @@ function ChecklistEscalafon({
       </div>
 
       {usaArticulo26 && (
-        <details className="mb-4 rounded-lg border border-border-soft bg-bg/50 px-3 py-2 text-[12px] text-text-secondary">
-          <summary className="cursor-pointer font-semibold text-navy">
-            Acuerdo 04 de 2004 · Requisitos generales y cómputo de años
-          </summary>
-          <div className="mt-2 flex flex-col gap-2">
-            <p>
-              El digitador avala por separado las condiciones de vinculación, reputación y trayectoria del art. 26.
-              CIARP verifica la formación registrada y la convalidación de títulos extranjeros. El posgrado es
-              preferente para Auxiliar y obligatorio desde Asistente.
-            </p>
+        <>
+          <div className="mb-3 rounded-lg border border-border-soft bg-bg/50 px-3 py-2.5 text-[12px]">
             <label className="flex cursor-pointer items-start gap-2 text-text-primary">
               <input
                 type="checkbox"
@@ -1388,26 +1383,38 @@ function ChecklistEscalafon({
                 checked={exp.verificacionesEscalafon?.["art26-oficial"] === true}
                 onChange={(ev) => toggleManual("art26-oficial", ev.target.checked)}
               />
-              Se acredita el grado de capitán u oficial superior de las Fuerzas Militares o de la Policía Nacional como alternativa al título profesional (art. 26.1).
+              <span>Se acredita el grado de capitán u oficial superior de las Fuerzas Militares o de la Policía Nacional como alternativa al título profesional (art. 26.1).</span>
             </label>
-            <p>
-              TC significa tiempo completo y MT, medio tiempo. Para los arts. 43 a 45 se cuenta la duración certificada
-              a TC o MT, una sola vez por requisito. Para el puntaje de experiencia se aplican equivalencias a TC.
-            </p>
-            <p>
-              La exención por talento joven del art. 42 se limita a su numeral 2. La del art. 26 concierne a los
-              numerales 2 y 5 de ese artículo y se verifica en el ingreso.
-              Para acreditar años de docencia militar, selecciona «Docencia universitaria» y marca el periodo
-              de las Fuerzas Militares. Si también corresponde a educación superior, indícalo en ese registro.
-            </p>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-navy underline">
-              <a href="https://umng.edu.co/wp-content/uploads/2026/03/Reglamento-docente.pdf#page=6" target="_blank" rel="noreferrer">Reglamento docente, art. 26</a>
-              <a href="https://umng.edu.co/wp-content/uploads/2026/03/Reglamento-docente.pdf#page=10" target="_blank" rel="noreferrer">Reglamento docente, arts. 42–45</a>
-              <a href="https://www.cancilleria.gov.co/normograma/compilacion/docs/decreto_1070_2015.htm" target="_blank" rel="noreferrer">Decreto 1495 de 2002, compilado en el Decreto 1070 de 2015</a>
-              <a href="https://www.funcionpublica.gov.co/eva/gestornormativo/norma_pdf.php?i=5356#page=3" target="_blank" rel="noreferrer">Decreto 1279 de 2002, arts. 8 y 9</a>
-            </div>
           </div>
-        </details>
+          <details className="mb-4 rounded-lg border border-border-soft bg-bg/50 px-3 py-2 text-[12px] text-text-secondary">
+            <summary className="cursor-pointer font-semibold text-navy">
+              Acuerdo 04 de 2004 · Requisitos generales y cómputo de años
+            </summary>
+            <div className="mt-2 flex flex-col gap-2">
+              <p>
+                El digitador avala por separado las condiciones de vinculación, reputación y trayectoria del art. 26.
+                CIARP verifica la formación registrada y la convalidación de títulos extranjeros. El posgrado es
+                preferente para Auxiliar y obligatorio desde Asistente.
+              </p>
+              <p>
+                TC significa tiempo completo y MT, medio tiempo. Para los arts. 43 a 45 se cuenta la duración certificada
+                a TC o MT, una sola vez por requisito. Para el puntaje de experiencia se aplican equivalencias a TC.
+              </p>
+              <p>
+                La exención por talento joven del art. 42 se limita a su numeral 2. La del art. 26 concierne a los
+                numerales 2 y 5 de ese artículo y se verifica en el ingreso.
+                Para acreditar años de docencia militar, selecciona «Docencia universitaria» y marca el periodo
+                de las Fuerzas Militares. Si también corresponde a educación superior, indícalo en ese registro.
+              </p>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-navy underline">
+                <a href="https://umng.edu.co/wp-content/uploads/2026/03/Reglamento-docente.pdf#page=6" target="_blank" rel="noreferrer">Reglamento docente, art. 26</a>
+                <a href="https://umng.edu.co/wp-content/uploads/2026/03/Reglamento-docente.pdf#page=10" target="_blank" rel="noreferrer">Reglamento docente, arts. 42–45</a>
+                <a href="https://www.cancilleria.gov.co/normograma/compilacion/docs/decreto_1070_2015.htm" target="_blank" rel="noreferrer">Decreto 1495 de 2002, compilado en el Decreto 1070 de 2015</a>
+                <a href="https://www.funcionpublica.gov.co/eva/gestornormativo/norma_pdf.php?i=5356#page=3" target="_blank" rel="noreferrer">Decreto 1279 de 2002, arts. 8 y 9</a>
+              </div>
+            </div>
+          </details>
+        </>
       )}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {escalafon.categorias.map((cat) => {
@@ -2434,7 +2441,7 @@ function PasoResumen({
             <table className="w-full min-w-[520px] text-[13px]">
               <thead>
                 <tr className="border-b border-border-soft text-left text-[11px] font-semibold uppercase tracking-wide text-text-secondary">
-                  <th className="py-2">Valoración</th><th className="py-2">Categoría</th><th className="py-2 text-right">Formación</th><th className="py-2 text-right">Experiencia</th><th className="py-2 text-right">Productividad</th><th className="py-2 text-right">Total</th>
+                  <th className="py-2">Valoración</th><th className="py-2">Categoría</th><th className="py-2 text-right">Formación</th><th className="py-2 text-right">Pts. categoría</th><th className="py-2 text-right">Experiencia</th><th className="py-2 text-right">Productividad</th><th className="py-2 text-right">Total</th>
                 </tr>
               </thead>
               <tbody>
@@ -2443,6 +2450,7 @@ function PasoResumen({
                     <td className="py-2">Valoración {h.numero}<span className="block text-[11px] text-text-secondary">{h.baseRecalculada ? "Base recalculada" : h.fecha}</span></td>
                     <td className="py-2">{h.categoria}</td>
                     <td className="py-2 text-right tabular-nums">{h.formacion.toFixed(2)}</td>
+                    <td className="py-2 text-right tabular-nums">{h.puntosCategoria.toFixed(2)}</td>
                     <td className="py-2 text-right tabular-nums">{h.experiencia.toFixed(2)}</td>
                     <td className="py-2 text-right tabular-nums">{h.productividad.toFixed(2)}</td>
                     <td className="py-2 text-right font-semibold tabular-nums">{h.total.toFixed(2)}</td>
@@ -2452,6 +2460,7 @@ function PasoResumen({
                   <td className="py-2 pl-1">Valoración {exp.numeroValoracion ?? 2} (en curso)</td>
                   <td className="py-2">{etiquetaCategoria(r.categoriaCalculada)}</td>
                   <td className="py-2 text-right tabular-nums">{r.formacion.toFixed(2)}</td>
+                  <td className="py-2 text-right tabular-nums">{r.categoria.toFixed(2)}</td>
                   <td className="py-2 text-right tabular-nums">{r.experiencia.valor.toFixed(2)}</td>
                   <td className="py-2 text-right tabular-nums">{r.productividad.valor.toFixed(2)}</td>
                   <td className="py-2 text-right tabular-nums">{r.total.toFixed(2)}</td>

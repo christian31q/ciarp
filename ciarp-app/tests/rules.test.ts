@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  aniosCertificados,
   duracionCalendario,
   diasPeriodo,
   factorAutores,
   aniosEntre,
-  calcularCategoriaAutomatica,
   motorExperiencia,
   type ExpIntervalo,
 } from "@/src/lib/rules";
@@ -140,24 +140,43 @@ describe("motorExperiencia", () => {
   });
 });
 
-describe("calcularCategoriaAutomatica", () => {
-  const doc = [{ nivel: "Doctorado" }];
-  const maestria = [{ nivel: "Maestría" }];
-  const pregrado = [{ nivel: "Pregrado" }];
-
-  it("doctorado con 8 o más años → Titular", () => {
-    expect(calcularCategoriaAutomatica(doc, 8)).toBe("Profesor Titular");
+describe("aniosCertificados", () => {
+  it("acumula 6 contratos no contiguos de 2 meses como exactamente 1 año", () => {
+    const periodos = [
+      { inicio: "2020-01-01", fin: "2020-02-29" },
+      { inicio: "2020-04-01", fin: "2020-05-31" },
+      { inicio: "2020-07-01", fin: "2020-08-31" },
+      { inicio: "2020-10-01", fin: "2020-11-30" },
+      { inicio: "2021-01-01", fin: "2021-02-28" },
+      { inicio: "2021-04-01", fin: "2021-05-31" },
+    ];
+    expect(aniosCertificados(periodos)).toBe(1);
   });
 
-  it("doctorado con menos de 8 años → Asociado", () => {
-    expect(calcularCategoriaAutomatica(doc, 7.9)).toBe("Profesor Asociado");
+  it("acumula 18 contratos no contiguos de 2 meses como exactamente 3 años", () => {
+    const periodos = [2018, 2019, 2020].flatMap((anio) => [
+      { inicio: `${anio}-01-01`, fin: `${anio}-02-${anio % 4 === 0 ? "29" : "28"}` },
+      { inicio: `${anio}-04-01`, fin: `${anio}-05-31` },
+      { inicio: `${anio}-07-01`, fin: `${anio}-08-31` },
+      { inicio: `${anio}-10-01`, fin: `${anio}-11-30` },
+      { inicio: `${anio + 3}-01-01`, fin: `${anio + 3}-02-${(anio + 3) % 4 === 0 ? "29" : "28"}` },
+      { inicio: `${anio + 3}-04-01`, fin: `${anio + 3}-05-31` },
+    ]);
+    expect(aniosCertificados(periodos)).toBe(3);
   });
 
-  it("maestría → Asistente", () => {
-    expect(calcularCategoriaAutomatica(maestria, 20)).toBe("Profesor Asistente");
-  });
-
-  it("solo pregrado → Profesor Auxiliar", () => {
-    expect(calcularCategoriaAutomatica(pregrado, 20)).toBe("Profesor Auxiliar");
+  it("no duplica periodos traslapados y mantiene por debajo de 1 un periodo corto", () => {
+    expect(
+      aniosCertificados([
+        { inicio: "2021-01-01", fin: "2021-08-31" },
+        { inicio: "2021-05-01", fin: "2021-12-30" },
+      ]),
+    ).toBeLessThan(1);
+    expect(
+      aniosCertificados([
+        { inicio: "2021-01-01", fin: "2021-08-31" },
+        { inicio: "2021-05-01", fin: "2021-12-31" },
+      ]),
+    ).toBe(1);
   });
 });
